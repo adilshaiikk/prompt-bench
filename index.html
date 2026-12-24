@@ -53,6 +53,19 @@
 
     <section class="card">
       <div class="card-header">
+        <h3>Version History</h3>
+        <div class="top-actions">
+          <input id="version-name-input" type="text" placeholder="Version name (e.g. v1.2 concise)" aria-label="Version name" />
+          <button id="save-version-btn" class="btn-ghost btn-sm">Save Version</button>
+        </div>
+      </div>
+      <div id="version-list" class="history-list">
+        <div class="meta">No saved versions yet.</div>
+      </div>
+    </section>
+
+    <section class="card">
+      <div class="card-header">
         <h3>Run History</h3>
         <button id="clear-history-btn" class="btn-ghost btn-sm">Clear History</button>
       </div>

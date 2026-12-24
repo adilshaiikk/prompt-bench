@@ -1,4 +1,5 @@
 const HISTORY_KEY = "promptbench_history_v1";
+const VERSIONS_KEY = "promptbench_versions_v1";
 
 const PRESETS = {
   "code-review": {
@@ -108,6 +109,42 @@ function saveHistory(history) {
   }
 }
 
+function createVersionSnapshot({ name, promptA, promptB, varsInput, timestamp = new Date().toISOString() }) {
+  const cleanName = String(name || "").trim() || `Version ${new Date(timestamp).toLocaleTimeString()}`;
+  return {
+    id: `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`,
+    name: cleanName,
+    timestamp,
+    promptA: String(promptA || ""),
+    promptB: String(promptB || ""),
+    varsInput: String(varsInput || "")
+  };
+}
+
+function loadVersions(storage = typeof localStorage !== "undefined" ? localStorage : null) {
+  if (!storage) return [];
+  try {
+    const raw = storage.getItem(VERSIONS_KEY);
+    const parsed = raw ? JSON.parse(raw) : [];
+    return Array.isArray(parsed) ? parsed : [];
+  } catch {
+    return [];
+  }
+}
+
+function saveVersions(versions, storage = typeof localStorage !== "undefined" ? localStorage : null) {
+  if (!storage) return;
+  try {
+    storage.setItem(VERSIONS_KEY, JSON.stringify(versions.slice(0, 30)));
+  } catch {
+    // Ignore storage quota errors
+  }
+}
+
+function restoreVersion(versions, id) {
+  return (Array.isArray(versions) ? versions : []).find((v) => v.id === id) || null;
+}
+
 function escapeHtml(str) {
   return String(str)
     .replace(/&/g, "&amp;")
@@ -163,6 +200,39 @@ function renderHistory() {
       lastReport = item;
       updateCounts();
       renderResults(item);
+    });
+    listEl.appendChild(row);
+  });
+}
+
+function renderVersions() {
+  const listEl = document.getElementById("version-list");
+  if (!listEl) return;
+  const versions = loadVersions();
+  if (!versions.length) {
+    listEl.innerHTML = `<div class="meta">No saved versions yet.</div>`;
+    return;
+  }
+
+  listEl.innerHTML = "";
+  versions.forEach((ver) => {
+    const row = document.createElement("div");
+    row.className = "history-item";
+    const timeLabel = new Date(ver.timestamp).toLocaleString();
+    row.innerHTML = `
+      <div>
+        <strong>${escapeHtml(ver.name)}</strong>
+        <span class="history-meta"> · ${escapeHtml(timeLabel)}</span>
+      </div>
+      <button class="btn-ghost btn-sm" data-version-id="${escapeHtml(ver.id)}">Restore</button>
+    `;
+    row.querySelector("button").addEventListener("click", () => {
+      const target = restoreVersion(loadVersions(), ver.id);
+      if (!target) return;
+      document.getElementById("vars-input").value = target.varsInput;
+      document.getElementById("prompt-a").value = target.promptA;
+      document.getElementById("prompt-b").value = target.promptB;
+      updateCounts();
     });
     listEl.appendChild(row);
   });
@@ -278,10 +348,35 @@ document.getElementById("export-md-btn").addEventListener("click", () => {
   downloadFile(toMarkdownReport(lastReport), "promptbench-report.md", "text/markdown");
 });
 
+document.getElementById("save-version-btn").addEventListener("click", () => {
+  const nameInput = document.getElementById("version-name-input");
+  const snapshot = createVersionSnapshot({
+    name: nameInput.value,
+    promptA: document.getElementById("prompt-a").value,
+    promptB: document.getElementById("prompt-b").value,
+    varsInput: document.getElementById("vars-input").value
+  });
+  const versions = loadVersions();
+  versions.unshift(snapshot);
+  saveVersions(versions);
+  nameInput.value = "";
+  renderVersions();
+});
+
   updateCounts();
   renderHistory();
+  renderVersions();
 }
 
 if (typeof module !== "undefined" && module.exports) {
-  module.exports = { parseVarsInput, extractTemplateVars, lintPrompt, interpolate };
+  module.exports = {
+    parseVarsInput,
+    extractTemplateVars,
+    lintPrompt,
+    interpolate,
+    createVersionSnapshot,
+    loadVersions,
+    saveVersions,
+    restoreVersion
+  };
 }
