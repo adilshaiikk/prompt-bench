@@ -2,6 +2,21 @@
 
 All notable changes to this project will be documented in this file.
 
+## [1.4.0] - 2026-12-24
+
+### Added
+- Structured `System` / `Developer` / `User` message editor for Variant A and Variant B, preserved in presets, run history, and version snapshots
+- Context-window budget meter (`8k`, `32k`, `128k`, `200k`) with warning and overflow thresholds
+- Ambiguity, conflicting-directive, and output-format linting in `lintPrompt` and live diagnostics
+- Inline JSON validation errors on `#vars-input` and user feedback / disabled state for empty exports
+
+### Fixed
+- Replaced `"Score /100"` and `"Winner"` framing with transparent `"Static Structure & Readability Heuristic (Non-LLM)"` and explicit `Tie` handling
+- Escaped all rendered fields in `renderHistory()` to prevent HTML/XSS injection from stored history entries
+- Fixed `estimateTokens("")` to return `0` instead of `1`
+- Fixed `downloadFile()` DOM append/cleanup and delayed `URL.revokeObjectURL`
+- Updated `export-lite-btn` to emit valid `promptbench-lite/v1` JSON with `cases: [...]`
+
 ## [1.3.0] - 2026-12-24
 
 ### Added

@@ -15,39 +15,68 @@
       <span class="tag">STUDIO</span>
     </div>
     <div class="top-actions">
-      <button id="export-btn" class="btn-ghost">Export JSON</button>
+      <button id="export-btn" class="btn-ghost" disabled title="Run an A/B benchmark first">Export JSON</button>
       <button id="export-lite-btn" class="btn-ghost">Export for PromptBench Lite</button>
-      <button id="export-md-btn" class="btn-ghost">Export Markdown</button>
+      <button id="export-md-btn" class="btn-ghost" disabled title="Run an A/B benchmark first">Export Markdown</button>
       <button id="run-bench-btn" class="btn-primary">Run A/B Benchmark</button>
     </div>
   </header>
 
   <main class="container">
+    <div id="export-feedback" class="export-feedback hidden" role="status" aria-live="polite"></div>
+
     <section class="card">
       <div class="card-header">
         <h3>Prompt Preset Library &amp; Template Variables (JSON)</h3>
-        <select id="preset-select" class="select-input" aria-label="Prompt Preset Library">
-          <option value="">Load a preset...</option>
-          <option value="code-review">Code Review</option>
-          <option value="executive-summary">Executive Summary</option>
-          <option value="sql-generator">SQL Generator</option>
-        </select>
+        <div class="top-actions">
+          <select id="context-window-select" class="select-input" aria-label="Context Window Target">
+            <option value="8192">Context Budget: 8k (8,192)</option>
+            <option value="32768">Context Budget: 32k (32,768)</option>
+            <option value="128000" selected>Context Budget: 128k (128,000)</option>
+            <option value="200000">Context Budget: 200k (200,000)</option>
+          </select>
+          <select id="preset-select" class="select-input" aria-label="Prompt Preset Library">
+            <option value="">Load a preset...</option>
+            <option value="code-review">Code Review</option>
+            <option value="executive-summary">Executive Summary</option>
+            <option value="sql-generator">SQL Generator</option>
+          </select>
+        </div>
       </div>
-      <input id="vars-input" type="text" value='{"product": "AETHER OS", "audience": "engineers"}' />
+      <input id="vars-input" type="text" value='{"product": "AETHER OS", "audience": "engineers"}' aria-describedby="vars-error" />
+      <div id="vars-error" class="inline-error hidden" role="alert" aria-live="polite"></div>
     </section>
 
     <section class="grid-2">
       <div class="card">
         <h3>Prompt Variant A</h3>
-        <textarea id="prompt-a" rows="4">Write a concise 2-sentence pitch for {{product}} aimed at {{audience}}. Highlight speed and zero-lag UI.</textarea>
-        <div class="meta" id="meta-a">Tokens: 0</div>
+        <div class="message-stack">
+          <label class="field-label" for="system-a">System</label>
+          <textarea id="system-a" rows="2" placeholder="Optional system instructions..."></textarea>
+          <label class="field-label" for="developer-a">Developer</label>
+          <textarea id="developer-a" rows="2" placeholder="Optional developer rules or output schema..."></textarea>
+          <label class="field-label" for="prompt-a">User</label>
+          <textarea id="prompt-a" rows="4">Write a concise 2-sentence pitch for {{product}} aimed at {{audience}}. Highlight speed and zero-lag UI.</textarea>
+        </div>
+        <div class="meta" id="meta-a">Est. Tokens: 0</div>
+        <div class="budget-meter" id="budget-a"></div>
       </div>
       <div class="card">
         <h3>Prompt Variant B</h3>
-        <textarea id="prompt-b" rows="4">Explain {{product}} to {{audience}} in a technical, bulleted summary.</textarea>
-        <div class="meta" id="meta-b">Tokens: 0</div>
+        <div class="message-stack">
+          <label class="field-label" for="system-b">System</label>
+          <textarea id="system-b" rows="2" placeholder="Optional system instructions..."></textarea>
+          <label class="field-label" for="developer-b">Developer</label>
+          <textarea id="developer-b" rows="2" placeholder="Optional developer rules or output schema..."></textarea>
+          <label class="field-label" for="prompt-b">User</label>
+          <textarea id="prompt-b" rows="4">Explain {{product}} to {{audience}} in a technical, bulleted summary.</textarea>
+        </div>
+        <div class="meta" id="meta-b">Est. Tokens: 0</div>
+        <div class="budget-meter" id="budget-b"></div>
       </div>
     </section>
+
+    <section id="live-lint" class="card hidden"></section>
 
     <section id="bench-results" class="card hidden"></section>
 

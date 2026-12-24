@@ -7,29 +7,129 @@ import { createRequire } from "node:module";
 const require = createRequire(import.meta.url);
 const root = path.resolve(import.meta.dirname, "..");
 const {
+  HEURISTIC_LABEL,
+  CONTEXT_WINDOWS,
   parseVarsInput,
+  composeStructuredPrompt,
   lintPrompt,
   interpolate,
+  estimateTokens,
+  computeContextBudget,
+  computeAllContextBudgets,
+  compareHeuristic,
+  buildPromptBenchLitePayload,
+  renderHistory,
+  downloadFile,
+  toMarkdownReport,
   createVersionSnapshot,
   loadVersions,
   saveVersions,
   restoreVersion
 } = require(path.join(root, "app.js"));
 
-test("index.html has Export for PromptBench Lite button", () => {
+test("index.html has Export for PromptBench Lite button and structured message controls", () => {
   const html = fs.readFileSync(path.join(root, "index.html"), "utf8");
   assert.match(html, /id="export-lite-btn"/);
   assert.match(html, /Export for PromptBench Lite/);
+  assert.match(html, /id="vars-error"/);
+  assert.match(html, /id="export-feedback"/);
+  assert.match(html, /id="system-a"/);
+  assert.match(html, /id="developer-a"/);
+  assert.match(html, /id="system-b"/);
+  assert.match(html, /id="developer-b"/);
+  assert.match(html, /id="context-window-select"/);
+  assert.match(html, /id="export-btn"[^>]*disabled/);
+  assert.match(html, /id="export-md-btn"[^>]*disabled/);
 });
 
-test("app.js exports promptbench-lite.json payload", () => {
+test("app.js uses transparent Static Structure & Readability Heuristic (Non-LLM) and explicit Tie handling", () => {
   const js = fs.readFileSync(path.join(root, "app.js"), "utf8");
-  assert.match(js, /export-lite-btn/);
-  assert.match(js, /promptbench-lite\/v1/);
-  assert.match(js, /promptbench-lite\.json/);
+  assert.equal(HEURISTIC_LABEL, "Static Structure & Readability Heuristic (Non-LLM)");
+  assert.equal(compareHeuristic(75, 75), "Tie");
+  assert.equal(compareHeuristic(80, 60), "Variant A");
+  assert.equal(compareHeuristic(60, 80), "Variant B");
+  assert.doesNotMatch(js, /Benchmark Result — Winner:/);
+  assert.doesNotMatch(js, /Variant A Score \/ Tokens/);
+  const md = toMarkdownReport({
+    timestamp: "2026-12-24T00:00:00.000Z",
+    winner: "Tie",
+    scoreA: 70,
+    scoreB: 70,
+    tokensA: 12,
+    tokensB: 12,
+    vars: {},
+    renderedA: "A",
+    renderedB: "B"
+  });
+  assert.match(md, /Static Structure & Readability Heuristic \(Non-LLM\)/);
+  assert.match(md, /Heuristic Comparison:\*\* Tie/);
 });
 
-test("lintPrompt detects unresolved {{vars}}, unused vars, and empty prompts", () => {
+test("estimateTokens returns 0 for empty and whitespace-only strings", () => {
+  assert.equal(estimateTokens(""), 0);
+  assert.equal(estimateTokens("   \n\t "), 0);
+  assert.equal(estimateTokens(null), 0);
+  assert.ok(estimateTokens("hello world") >= 2);
+});
+
+test("buildPromptBenchLitePayload emits valid promptbench-lite/v1 cases array and blocks empty export", () => {
+  const empty = buildPromptBenchLitePayload({
+    promptA: "   ",
+    promptB: "",
+    varsInput: "{}"
+  });
+  assert.equal(empty.payload, null);
+  assert.match(empty.error, /Add at least one non-empty prompt/);
+
+  const badVars = buildPromptBenchLitePayload({
+    promptA: "Hello",
+    promptB: "World",
+    varsInput: "{bad"
+  });
+  assert.equal(badVars.payload, null);
+  assert.match(badVars.error, /Malformed JSON/);
+
+  const valid = buildPromptBenchLitePayload({
+    systemA: "Be concise.",
+    developerA: "Return JSON with keys: answer.",
+    promptA: "Pitch {{product}}",
+    promptB: "Explain {{product}} in bullets.",
+    varsInput: '{"product":"Aether"}',
+    exportedAt: "2026-12-24T00:00:00.000Z"
+  });
+  assert.equal(valid.error, null);
+  assert.equal(valid.payload.format, "promptbench-lite/v1");
+  assert.equal(valid.payload.cases.length, 2);
+  assert.equal(valid.payload.cases[0].id, "variant-a");
+  assert.match(valid.payload.cases[0].prompt, /\[System\]/);
+  assert.match(valid.payload.cases[0].prompt, /Pitch Aether/);
+  assert.equal(valid.payload.cases[1].id, "variant-b");
+  assert.equal(valid.payload.cases[1].prompt, "Explain Aether in bullets.");
+});
+
+test("composeStructuredPrompt preserves plain user prompt when system and developer are blank", () => {
+  assert.equal(composeStructuredPrompt({ user: "Just user" }), "Just user");
+  const structured = composeStructuredPrompt({
+    system: "System rule",
+    developer: "Dev rule",
+    user: "User ask"
+  });
+  assert.equal(structured, "[System]\nSystem rule\n\n[Developer]\nDev rule\n\n[User]\nUser ask");
+});
+
+test("computeContextBudget and computeAllContextBudgets cover 8k/32k/128k/200k windows", () => {
+  assert.deepEqual(
+    CONTEXT_WINDOWS.map((w) => w.label),
+    ["8k", "32k", "128k", "200k"]
+  );
+  const tiers = computeAllContextBudgets(7000);
+  assert.equal(tiers.length, 4);
+  assert.equal(tiers[0].status, "warning");
+  assert.equal(computeContextBudget(9000, 8192).status, "over");
+  assert.equal(computeContextBudget(1000, 8192).status, "ok");
+});
+
+test("lintPrompt detects unresolved {{vars}}, unused vars, empty prompts, ambiguity, conflicts, and missing output format", () => {
   const result = lintPrompt({
     promptA: "Hello {{name}} from {{missing}}",
     promptB: "",
@@ -41,6 +141,18 @@ test("lintPrompt detects unresolved {{vars}}, unused vars, and empty prompts", (
   assert.ok(result.warnings.some((w) => /unresolved/i.test(w) && w.includes("{{missing}}")));
   assert.ok(result.warnings.some((w) => /unused/i.test(w) && w.includes("extra")));
   assert.ok(result.warnings.some((w) => /Variant B prompt is empty/i.test(w)));
+
+  const qualityLint = lintPrompt({
+    systemA: "Return only JSON with valid JSON only.",
+    developerA: "Write a comprehensive, concise essay in Markdown with maybe some nice details.",
+    promptA: "Analyze the input.",
+    promptB: "Return JSON output for the user request.",
+    vars: {},
+    varsError: null
+  });
+  assert.ok(qualityLint.issues.some((i) => i.category === "ambiguity" && i.variant === "A"));
+  assert.ok(qualityLint.issues.some((i) => i.category === "conflict" && i.variant === "A"));
+  assert.ok(qualityLint.issues.some((i) => i.category === "output-format" && i.variant === "B"));
 });
 
 test("parseVarsInput flags malformed JSON", () => {
@@ -54,6 +166,89 @@ test("parseVarsInput flags malformed JSON", () => {
 
 test("interpolate safely renders own properties and preserves unresolved tokens", () => {
   assert.equal(interpolate("Hi {{name}}, {{toString}}, {{missing}}", { name: "Ada" }), "Hi Ada, {{toString}}, {{missing}}");
+});
+
+test("renderHistory escapes HTML in stored history entries", () => {
+  const listEl = { innerHTML: "", children: [], appendChild(el) { this.children.push(el); } };
+  const store = new Map([
+    [
+      "promptbench_history_v1",
+      JSON.stringify([
+        {
+          timestamp: "2026-12-24T00:00:00.000Z",
+          winner: "<img src=x onerror=alert(1)>",
+          scoreA: "<b>90</b>",
+          scoreB: 50,
+          tokensA: "<script>",
+          tokensB: 10,
+          vars: {},
+          promptA: "A",
+          promptB: "B"
+        }
+      ])
+    ]
+  ]);
+  globalThis.localStorage = {
+    getItem: (k) => (store.has(k) ? store.get(k) : null),
+    setItem: (k, v) => store.set(k, v)
+  };
+  globalThis.document = {
+    getElementById: (id) => (id === "history-list" ? listEl : null),
+    createElement: () => ({
+      className: "",
+      innerHTML: "",
+      querySelector: () => ({ addEventListener: () => {} })
+    })
+  };
+  try {
+    renderHistory();
+    assert.equal(listEl.children.length, 1);
+    const html = listEl.children[0].innerHTML;
+    assert.ok(!html.includes("<img src=x"));
+    assert.ok(!html.includes("<script>"));
+    assert.ok(html.includes("&lt;img src=x onerror=alert(1)&gt;"));
+    assert.ok(html.includes("&lt;script&gt;"));
+  } finally {
+    delete globalThis.localStorage;
+    delete globalThis.document;
+  }
+});
+
+test("downloadFile appends anchor to document.body and removes it cleanly", () => {
+  const appended = [];
+  let removed = false;
+  let clicked = false;
+  let revoked = false;
+  const anchor = {
+    style: {},
+    click() { clicked = true; },
+    remove() { removed = true; }
+  };
+  const origURL = globalThis.URL;
+  const origBlob = globalThis.Blob;
+  const origSetTimeout = globalThis.setTimeout;
+  globalThis.Blob = class { constructor(parts, opts) { this.parts = parts; this.opts = opts; } };
+  globalThis.URL = {
+    createObjectURL: () => "blob:test-url",
+    revokeObjectURL: () => { revoked = true; }
+  };
+  globalThis.setTimeout = (fn) => { fn(); return 0; };
+  globalThis.document = {
+    createElement: () => anchor,
+    body: { appendChild: (el) => appended.push(el) }
+  };
+  try {
+    downloadFile("{}", "test.json", "application/json");
+    assert.equal(appended.length, 1);
+    assert.equal(clicked, true);
+    assert.equal(removed, true);
+    assert.equal(revoked, true);
+  } finally {
+    globalThis.URL = origURL;
+    globalThis.Blob = origBlob;
+    globalThis.setTimeout = origSetTimeout;
+    delete globalThis.document;
+  }
 });
 
 test("index.html has Version History controls", () => {
@@ -71,7 +266,11 @@ test("version history saves, loads, and restores named snapshots in storage", ()
   };
   const snap = createVersionSnapshot({
     name: "v1.0 launch",
+    systemA: "Sys A",
+    developerA: "Dev A",
     promptA: "Prompt A",
+    systemB: "Sys B",
+    developerB: "Dev B",
     promptB: "Prompt B",
     varsInput: '{"product":"OS"}',
     timestamp: "2026-01-01T00:00:00.000Z"
@@ -83,7 +282,11 @@ test("version history saves, loads, and restores named snapshots in storage", ()
   assert.equal(loaded[0].timestamp, "2026-01-01T00:00:00.000Z");
 
   const restored = restoreVersion(loaded, snap.id);
+  assert.equal(restored.systemA, "Sys A");
+  assert.equal(restored.developerA, "Dev A");
   assert.equal(restored.promptA, "Prompt A");
+  assert.equal(restored.systemB, "Sys B");
+  assert.equal(restored.developerB, "Dev B");
   assert.equal(restored.promptB, "Prompt B");
   assert.equal(restored.varsInput, '{"product":"OS"}');
   assert.equal(restoreVersion(loaded, "nonexistent"), null);
