@@ -203,6 +203,18 @@ document.getElementById("export-btn").addEventListener("click", () => {
   downloadFile(JSON.stringify(lastReport, null, 2), "promptbench-report.json", "application/json");
 });
 
+document.getElementById("export-lite-btn").addEventListener("click", () => {
+  const litePayload = {
+    format: "promptbench-lite/v1",
+    exportedAt: new Date().toISOString(),
+    promptA: document.getElementById("prompt-a").value,
+    promptB: document.getElementById("prompt-b").value,
+    variables: document.getElementById("vars-input").value,
+    lastReport: lastReport || null
+  };
+  downloadFile(JSON.stringify(litePayload, null, 2), "promptbench-lite.json", "application/json");
+});
+
 document.getElementById("export-md-btn").addEventListener("click", () => {
   if (!lastReport) return;
   downloadFile(toMarkdownReport(lastReport), "promptbench-report.md", "text/markdown");
