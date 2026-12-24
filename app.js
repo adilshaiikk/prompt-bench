@@ -18,8 +18,61 @@ const PRESETS = {
   }
 };
 
+function parseVarsInput(raw) {
+  const trimmed = String(raw || "").trim();
+  if (!trimmed) return { vars: {}, error: null };
+  try {
+    const parsed = JSON.parse(trimmed);
+    if (typeof parsed !== "object" || parsed === null || Array.isArray(parsed)) {
+      return { vars: {}, error: "Variables JSON must be an object." };
+    }
+    return { vars: parsed, error: null };
+  } catch {
+    return { vars: {}, error: "Malformed JSON in variables input." };
+  }
+}
+
+function extractTemplateVars(template) {
+  const keys = new Set();
+  const re = /\{\{(\w+)\}\}/g;
+  let match;
+  while ((match = re.exec(String(template || ""))) !== null) {
+    keys.add(match[1]);
+  }
+  return Array.from(keys);
+}
+
+function lintPrompt({ promptA, promptB, vars = {}, varsError = null }) {
+  const warnings = [];
+  if (varsError) warnings.push(varsError);
+  if (!String(promptA || "").trim()) warnings.push("Variant A prompt is empty.");
+  if (!String(promptB || "").trim()) warnings.push("Variant B prompt is empty.");
+
+  const keysA = extractTemplateVars(promptA);
+  const keysB = extractTemplateVars(promptB);
+  const unresolvedA = keysA.filter((k) => !Object.prototype.hasOwnProperty.call(vars, k));
+  const unresolvedB = keysB.filter((k) => !Object.prototype.hasOwnProperty.call(vars, k));
+
+  if (unresolvedA.length) {
+    warnings.push(`Variant A has unresolved variables: ${unresolvedA.map((k) => `{{${k}}}`).join(", ")}.`);
+  }
+  if (unresolvedB.length) {
+    warnings.push(`Variant B has unresolved variables: ${unresolvedB.map((k) => `{{${k}}}`).join(", ")}.`);
+  }
+
+  const usedKeys = new Set([...keysA, ...keysB]);
+  const unusedVars = Object.keys(vars).filter((k) => !usedKeys.has(k));
+  if (!varsError && unusedVars.length) {
+    warnings.push(`Unused variables: ${unusedVars.join(", ")}.`);
+  }
+
+  return { warnings, unresolvedA, unresolvedB, unusedVars };
+}
+
 function interpolate(template, vars) {
-  return template.replace(/\{\{(\w+)\}\}/g, (_, k) => (k in vars ? vars[k] : `{{${k}}}`));
+  return String(template).replace(/\{\{(\w+)\}\}/g, (_, k) =>
+    Object.prototype.hasOwnProperty.call(vars, k) ? String(vars[k]) : `{{${k}}}`
+  );
 }
 
 function estimateTokens(text) {
@@ -67,8 +120,15 @@ function escapeHtml(str) {
 function renderResults(report) {
   const el = document.getElementById("bench-results");
   el.classList.remove("hidden");
+  const warningsHtml =
+    report.warnings && report.warnings.length
+      ? `<div class="lint-warnings" role="alert"><strong>Lint Warnings</strong><ul>${report.warnings
+          .map((w) => `<li>${escapeHtml(w)}</li>`)
+          .join("")}</ul></div>`
+      : "";
   el.innerHTML = `
     <h3>Benchmark Result — Winner: ${escapeHtml(report.winner)}</h3>
+    ${warningsHtml}
     <div class="row"><span>Variant A Score / Tokens</span><strong>${report.scoreA}/100 (${report.tokensA} tok)</strong></div>
     <div class="row"><span>Variant B Score / Tokens</span><strong>${report.scoreB}/100 (${report.tokensB} tok)</strong></div>
     <div class="row"><span>Rendered A</span><span>${escapeHtml(report.renderedA)}</span></div>
@@ -141,7 +201,8 @@ function toMarkdownReport(report) {
   ].join("\n");
 }
 
-document.getElementById("prompt-a").addEventListener("input", updateCounts);
+if (typeof document !== "undefined") {
+  document.getElementById("prompt-a").addEventListener("input", updateCounts);
 document.getElementById("prompt-b").addEventListener("input", updateCounts);
 
 document.getElementById("preset-select").addEventListener("change", (e) => {
@@ -155,43 +216,40 @@ document.getElementById("preset-select").addEventListener("change", (e) => {
 
 let lastReport = null;
 
-document.getElementById("run-bench-btn").addEventListener("click", () => {
-  let vars = {};
-  try {
-    vars = JSON.parse(document.getElementById("vars-input").value || "{}");
-  } catch {
-    vars = {};
-  }
-  const promptA = document.getElementById("prompt-a").value;
-  const promptB = document.getElementById("prompt-b").value;
-  const renderedA = interpolate(promptA, vars);
-  const renderedB = interpolate(promptB, vars);
-  const scoreA = scorePrompt(renderedA);
-  const scoreB = scorePrompt(renderedB);
-  const tokensA = estimateTokens(renderedA);
-  const tokensB = estimateTokens(renderedB);
-  const winner = scoreA >= scoreB ? "Variant A" : "Variant B";
+  document.getElementById("run-bench-btn").addEventListener("click", () => {
+    const { vars, error: varsError } = parseVarsInput(document.getElementById("vars-input").value);
+    const promptA = document.getElementById("prompt-a").value;
+    const promptB = document.getElementById("prompt-b").value;
+    const lint = lintPrompt({ promptA, promptB, vars, varsError });
+    const renderedA = interpolate(promptA, vars);
+    const renderedB = interpolate(promptB, vars);
+    const scoreA = scorePrompt(renderedA);
+    const scoreB = scorePrompt(renderedB);
+    const tokensA = estimateTokens(renderedA);
+    const tokensB = estimateTokens(renderedB);
+    const winner = scoreA >= scoreB ? "Variant A" : "Variant B";
 
-  lastReport = {
-    timestamp: new Date().toISOString(),
-    vars,
-    promptA,
-    promptB,
-    renderedA,
-    renderedB,
-    scoreA,
-    scoreB,
-    tokensA,
-    tokensB,
-    winner
-  };
+    lastReport = {
+      timestamp: new Date().toISOString(),
+      vars,
+      promptA,
+      promptB,
+      renderedA,
+      renderedB,
+      scoreA,
+      scoreB,
+      tokensA,
+      tokensB,
+      winner,
+      warnings: lint.warnings
+    };
 
-  renderResults(lastReport);
-  const history = loadHistory();
-  history.unshift(lastReport);
-  saveHistory(history);
-  renderHistory();
-});
+    renderResults(lastReport);
+    const history = loadHistory();
+    history.unshift(lastReport);
+    saveHistory(history);
+    renderHistory();
+  });
 
 document.getElementById("clear-history-btn").addEventListener("click", () => {
   localStorage.removeItem(HISTORY_KEY);
@@ -220,5 +278,10 @@ document.getElementById("export-md-btn").addEventListener("click", () => {
   downloadFile(toMarkdownReport(lastReport), "promptbench-report.md", "text/markdown");
 });
 
-updateCounts();
-renderHistory();
+  updateCounts();
+  renderHistory();
+}
+
+if (typeof module !== "undefined" && module.exports) {
+  module.exports = { parseVarsInput, extractTemplateVars, lintPrompt, interpolate };
+}
