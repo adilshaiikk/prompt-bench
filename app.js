@@ -308,7 +308,8 @@ function buildPromptBenchLitePayload({
 function loadHistory() {
   try {
     const raw = localStorage.getItem(HISTORY_KEY);
-    return raw ? JSON.parse(raw) : [];
+    const parsed = raw ? JSON.parse(raw) : [];
+    return Array.isArray(parsed) ? parsed : [];
   } catch {
     return [];
   }
@@ -790,6 +791,7 @@ if (typeof module !== "undefined" && module.exports) {
     compareHeuristic,
     buildPromptBenchLitePayload,
     escapeHtml,
+    loadHistory,
     renderHistory,
     downloadFile,
     toMarkdownReport,

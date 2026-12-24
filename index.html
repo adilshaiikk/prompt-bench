@@ -43,7 +43,10 @@
           </select>
         </div>
       </div>
-      <input id="vars-input" type="text" value='{"product": "AETHER OS", "audience": "engineers"}' aria-describedby="vars-error" />
+      <div class="message-stack">
+        <label class="field-label" for="vars-input">Template Variables (JSON)</label>
+        <input id="vars-input" type="text" value='{"product": "AETHER OS", "audience": "engineers"}' aria-describedby="vars-error" />
+      </div>
       <div id="vars-error" class="inline-error hidden" role="alert" aria-live="polite"></div>
     </section>
 

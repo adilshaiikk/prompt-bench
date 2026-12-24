@@ -4,6 +4,7 @@
   "description": "Zero-dependency Prompt Engineering & A/B Benchmarking Studio for testing prompt variants, interpolating {{variable}} templates, estimating token budgets, and exporting JSON benchmark reports.",
   "license": "MIT",
   "scripts": {
-    "start": "python -m http.server 8093"
+    "start": "python -m http.server 8093",
+    "test": "node --check app.js && node --test tests/smoke.test.mjs"
   }
 }

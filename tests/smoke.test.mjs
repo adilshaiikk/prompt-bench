@@ -18,6 +18,7 @@ const {
   computeAllContextBudgets,
   compareHeuristic,
   buildPromptBenchLitePayload,
+  loadHistory,
   renderHistory,
   downloadFile,
   toMarkdownReport,
@@ -290,4 +291,20 @@ test("version history saves, loads, and restores named snapshots in storage", ()
   assert.equal(restored.promptB, "Prompt B");
   assert.equal(restored.varsInput, '{"product":"OS"}');
   assert.equal(restoreVersion(loaded, "nonexistent"), null);
+});
+
+test("index.html associates a label with vars-input and loadHistory guards non-array JSON", () => {
+  const html = fs.readFileSync(path.join(root, "index.html"), "utf8");
+  assert.match(html, /<label[^>]*for="vars-input"[^>]*>/);
+
+  for (const invalidPayload of ['{"not":"array"}', 'null', '"string"', '42', '{bad json']) {
+    globalThis.localStorage = {
+      getItem: () => invalidPayload
+    };
+    try {
+      assert.deepEqual(loadHistory(), []);
+    } finally {
+      delete globalThis.localStorage;
+    }
+  }
 });
