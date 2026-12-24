@@ -55,15 +55,24 @@ function saveHistory(history) {
   }
 }
 
+function escapeHtml(str) {
+  return String(str)
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;")
+    .replace(/"/g, "&quot;")
+    .replace(/'/g, "&#39;");
+}
+
 function renderResults(report) {
   const el = document.getElementById("bench-results");
   el.classList.remove("hidden");
   el.innerHTML = `
-    <h3>Benchmark Result — Winner: ${report.winner}</h3>
+    <h3>Benchmark Result — Winner: ${escapeHtml(report.winner)}</h3>
     <div class="row"><span>Variant A Score / Tokens</span><strong>${report.scoreA}/100 (${report.tokensA} tok)</strong></div>
     <div class="row"><span>Variant B Score / Tokens</span><strong>${report.scoreB}/100 (${report.tokensB} tok)</strong></div>
-    <div class="row"><span>Rendered A</span><span>${report.renderedA}</span></div>
-    <div class="row"><span>Rendered B</span><span>${report.renderedB}</span></div>
+    <div class="row"><span>Rendered A</span><span>${escapeHtml(report.renderedA)}</span></div>
+    <div class="row"><span>Rendered B</span><span>${escapeHtml(report.renderedB)}</span></div>
   `;
 }
 
@@ -101,10 +110,12 @@ function renderHistory() {
 
 function downloadFile(content, filename, mimeType) {
   const blob = new Blob([content], { type: mimeType });
+  const url = URL.createObjectURL(blob);
   const a = document.createElement("a");
-  a.href = URL.createObjectURL(blob);
+  a.href = url;
   a.download = filename;
   a.click();
+  URL.revokeObjectURL(url);
 }
 
 function toMarkdownReport(report) {

@@ -2,6 +2,12 @@
 
 All notable changes to this project will be documented in this file.
 
+## [1.2.0] - 2026-12-24
+
+### Fixed
+- Escaped rendered prompt output in benchmark results to prevent HTML/XSS injection
+- Revoked temporary `Blob` object URLs after file downloads to prevent memory leaks
+
 ## [1.1.0] - 2026-12-24
 
 ### Added
