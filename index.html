@@ -15,14 +15,23 @@
       <span class="tag">STUDIO</span>
     </div>
     <div class="top-actions">
-      <button id="export-btn" class="btn-ghost">Export Report</button>
+      <button id="export-btn" class="btn-ghost">Export JSON</button>
+      <button id="export-md-btn" class="btn-ghost">Export Markdown</button>
       <button id="run-bench-btn" class="btn-primary">Run A/B Benchmark</button>
     </div>
   </header>
 
   <main class="container">
     <section class="card">
-      <h3>Template Variables (JSON)</h3>
+      <div class="card-header">
+        <h3>Prompt Preset Library &amp; Template Variables (JSON)</h3>
+        <select id="preset-select" class="select-input" aria-label="Prompt Preset Library">
+          <option value="">Load a preset...</option>
+          <option value="code-review">Code Review</option>
+          <option value="executive-summary">Executive Summary</option>
+          <option value="sql-generator">SQL Generator</option>
+        </select>
+      </div>
       <input id="vars-input" type="text" value='{"product": "AETHER OS", "audience": "engineers"}' />
     </section>
 
@@ -40,6 +49,16 @@
     </section>
 
     <section id="bench-results" class="card hidden"></section>
+
+    <section class="card">
+      <div class="card-header">
+        <h3>Run History</h3>
+        <button id="clear-history-btn" class="btn-ghost btn-sm">Clear History</button>
+      </div>
+      <div id="history-list" class="history-list">
+        <div class="meta">No benchmark runs saved yet.</div>
+      </div>
+    </section>
   </main>
 
   <script src="app.js"></script>

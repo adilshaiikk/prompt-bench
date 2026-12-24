@@ -2,6 +2,13 @@
 
 All notable changes to this project will be documented in this file.
 
+## [1.1.0] - 2026-12-24
+
+### Added
+- Prompt Preset Library dropdown (`Code Review`, `Executive Summary`, `SQL Generator`)
+- `localStorage`-backed run history list with load and clear actions
+- Markdown benchmark report export (`promptbench-report.md`) alongside JSON export
+
 ## [1.0.0] - 2026-12-24
 
 ### Added
