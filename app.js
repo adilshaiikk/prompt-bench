@@ -133,7 +133,8 @@ function lintSingleVariant(label, combinedText) {
       message: `${label} does not specify an explicit output format (e.g., JSON, bullets, sentence count, or SQL).`
     });
   } else if (/\bjson\b/i.test(text)) {
-    const hasSchemaHint = /\{|\b(schema|keys?|fields?|properties|array|object|example)\b/i.test(text);
+    const withoutTemplateVars = text.replace(/\{\{\w+\}\}/g, "");
+    const hasSchemaHint = /\{|\b(schema|keys?|fields?|properties|array|object|example)\b/i.test(withoutTemplateVars);
     if (!hasSchemaHint) {
       issues.push({
         category: "output-format",

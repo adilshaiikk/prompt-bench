@@ -146,8 +146,8 @@ test("lintPrompt detects unresolved {{vars}}, unused vars, empty prompts, ambigu
     systemA: "Return only JSON with valid JSON only.",
     developerA: "Write a comprehensive, concise essay in Markdown with maybe some nice details.",
     promptA: "Analyze the input.",
-    promptB: "Return JSON output for the user request.",
-    vars: {},
+    promptB: "Return JSON output for {{topic}}.",
+    vars: { topic: "billing" },
     varsError: null
   });
   assert.ok(qualityLint.issues.some((i) => i.category === "ambiguity" && i.variant === "A"));
