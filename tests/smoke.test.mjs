@@ -548,6 +548,45 @@ test("getRenderedPromptForVariant and copyTextToClipboard cleanly render and cop
   });
   assert.equal(ok, true);
   assert.equal(copied, renderedA.text);
+
+  const failedNoFallback = await copyTextToClipboard(renderedA.text, {
+    writeText: async () => { throw new Error("NotAllowedError"); }
+  });
+  assert.equal(failedNoFallback, false);
+
+  let execCopied = false;
+  const origDoc = globalThis.document;
+  globalThis.document = {
+    body: {
+      appendChild() {}
+    },
+    createElement: () => ({
+      value: "",
+      style: {},
+      select() {},
+      remove() {}
+    }),
+    execCommand: (cmd) => {
+      if (cmd === "copy") {
+        execCopied = true;
+        return true;
+      }
+      return false;
+    }
+  };
+  try {
+    const fallbackOk = await copyTextToClipboard(renderedA.text, {
+      writeText: async () => { throw new Error("NotAllowedError"); }
+    });
+    assert.equal(fallbackOk, true);
+    assert.equal(execCopied, true);
+  } finally {
+    if (origDoc === undefined) {
+      delete globalThis.document;
+    } else {
+      globalThis.document = origDoc;
+    }
+  }
 });
 
 test("destructive-action guards detect unsaved edits, respect confirm responses, and toggle clear-history-btn", () => {
@@ -568,13 +607,23 @@ test("destructive-action guards detect unsaved edits, respect confirm responses,
 
   const listEl = { innerHTML: "", children: [], appendChild(el) { this.children.push(el); } };
   const clearBtn = { disabled: false };
-  globalThis.localStorage = { getItem: () => "[]" };
+  let storedHistory = "[]";
+  globalThis.localStorage = { getItem: () => storedHistory };
   globalThis.document = {
-    getElementById: (id) => (id === "history-list" ? listEl : id === "clear-history-btn" ? clearBtn : null)
+    getElementById: (id) => (id === "history-list" ? listEl : id === "clear-history-btn" ? clearBtn : null),
+    createElement: () => ({
+      className: "",
+      innerHTML: "",
+      querySelector: () => ({ addEventListener() {} })
+    })
   };
   try {
     renderHistory();
     assert.equal(clearBtn.disabled, true);
+
+    storedHistory = JSON.stringify([{ timestamp: "2026-01-01T00:00:00.000Z", scoreA: 80, scoreB: 75, tokensA: 10, tokensB: 12, winner: "Variant A" }]);
+    renderHistory();
+    assert.equal(clearBtn.disabled, false);
   } finally {
     delete globalThis.localStorage;
     delete globalThis.document;

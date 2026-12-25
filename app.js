@@ -720,8 +720,12 @@ function getRenderedPromptForVariant(state, variant) {
 async function copyTextToClipboard(text, clipboard = typeof navigator !== "undefined" ? navigator.clipboard : null) {
   const value = String(text ?? "");
   if (clipboard && typeof clipboard.writeText === "function") {
-    await clipboard.writeText(value);
-    return true;
+    try {
+      await clipboard.writeText(value);
+      return true;
+    } catch {
+      // Fall back to execCommand when Clipboard API rejects.
+    }
   }
   if (typeof document !== "undefined" && typeof document.createElement === "function" && document.body && typeof document.execCommand === "function") {
     const textarea = document.createElement("textarea");
