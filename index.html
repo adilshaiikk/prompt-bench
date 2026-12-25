@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>PromptBench — Prompt Engineering &amp; A/B Benchmarking Studio</title>
+  <title>PromptBench — Prompt Engineering &amp; Heuristic Studio</title>
   <link rel="stylesheet" href="styles.css" />
 </head>
 <body>
@@ -15,10 +15,10 @@
       <span class="tag">STUDIO</span>
     </div>
     <div class="top-actions">
-      <button id="export-btn" class="btn-ghost" disabled title="Run an A/B benchmark first">Export JSON</button>
+      <button id="export-btn" class="btn-ghost" disabled title="Run a heuristic check first">Export JSON</button>
       <button id="export-lite-btn" class="btn-ghost">Export for PromptBench Lite</button>
-      <button id="export-md-btn" class="btn-ghost" disabled title="Run an A/B benchmark first">Export Markdown</button>
-      <button id="run-bench-btn" class="btn-primary">Run A/B Benchmark</button>
+      <button id="export-md-btn" class="btn-ghost" disabled title="Run a heuristic check first">Export Markdown</button>
+      <button id="run-bench-btn" class="btn-primary">Run Heuristic Check</button>
     </div>
   </header>
 
@@ -53,10 +53,11 @@
           <span class="field-label">Variable Quick-Fill</span>
           <span class="var-quick-fill-hint">Auto-detected from <code>{{var}}</code> placeholders &middot; synced with JSON</span>
         </div>
+        <div id="var-quick-fill-warning" class="inline-error hidden" role="alert" aria-live="polite"></div>
         <div id="var-quick-fill-grid" class="var-quick-fill-grid"></div>
       </div>
       <p id="lite-export-help" class="helper-note">
-        <strong>PromptBench Lite Export/Import:</strong> Click <em>Export for PromptBench Lite</em> to download <code>promptbench-lite.json</code> (<code>promptbench-lite/v1</code>), then manually import or load that JSON file inside PromptBench Lite.
+        <strong>PromptBench Studio vs. PromptBench Lite:</strong> Use <strong>PromptBench Studio</strong> here to author structured prompts, lint variables, check context budgets, and run fast non-LLM heuristic checks. Click <em>Export for PromptBench Lite</em> to download <code>promptbench-lite.json</code> (<code>promptbench-lite/v1</code>), then open <a href="https://promptbench-lite.amplify.app/" target="_blank" rel="noopener noreferrer">PromptBench Lite</a> and import that file to run deterministic evaluation suites.
       </p>
     </section>
 
@@ -71,7 +72,10 @@
           <label class="field-label" for="prompt-a">User</label>
           <textarea id="prompt-a" rows="4">Write a concise 2-sentence pitch for {{product}} aimed at {{audience}}. Highlight speed and zero-lag UI.</textarea>
         </div>
-        <div class="meta" id="meta-a">Est. Tokens: 0</div>
+        <div class="card-footer-row">
+          <div class="meta" id="meta-a">Est. Tokens: 0</div>
+          <button id="copy-rendered-a-btn" class="btn-ghost btn-sm" type="button">Copy Rendered Prompt</button>
+        </div>
         <div class="budget-meter" id="budget-a"></div>
       </div>
       <div class="card">
@@ -84,7 +88,10 @@
           <label class="field-label" for="prompt-b">User</label>
           <textarea id="prompt-b" rows="4">Explain {{product}} to {{audience}} in a technical, bulleted summary.</textarea>
         </div>
-        <div class="meta" id="meta-b">Est. Tokens: 0</div>
+        <div class="card-footer-row">
+          <div class="meta" id="meta-b">Est. Tokens: 0</div>
+          <button id="copy-rendered-b-btn" class="btn-ghost btn-sm" type="button">Copy Rendered Prompt</button>
+        </div>
         <div class="budget-meter" id="budget-b"></div>
       </div>
     </section>
@@ -109,10 +116,10 @@
     <section class="card">
       <div class="card-header">
         <h3>Run History</h3>
-        <button id="clear-history-btn" class="btn-ghost btn-sm">Clear History</button>
+        <button id="clear-history-btn" class="btn-ghost btn-sm" disabled>Clear History</button>
       </div>
       <div id="history-list" class="history-list">
-        <div class="meta">No benchmark runs saved yet.</div>
+        <div class="meta">No heuristic checks saved yet.</div>
       </div>
     </section>
   </main>

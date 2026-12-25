@@ -12,6 +12,7 @@ const {
   parseVarsInput,
   extractAllTemplateVars,
   syncVarsJsonWithQuickFill,
+  renderQuickFillInputs,
   composeStructuredPrompt,
   lintPrompt,
   interpolate,
@@ -20,6 +21,10 @@ const {
   computeAllContextBudgets,
   compareHeuristic,
   buildPromptBenchLitePayload,
+  getRenderedPromptForVariant,
+  copyTextToClipboard,
+  hasUnsavedEditorChanges,
+  confirmDestructiveAction,
   loadHistory,
   renderHistory,
   downloadFile,
@@ -381,9 +386,10 @@ test("extractAllTemplateVars and syncVarsJsonWithQuickFill support bidirectional
     audience: "engineers"
   });
 
-  const recovered = syncVarsJsonWithQuickFill("{bad json", "product", "Nova");
-  assert.equal(recovered.error, null);
-  assert.deepEqual(JSON.parse(recovered.json), { product: "Nova" });
+  const preserved = syncVarsJsonWithQuickFill("{bad json", "product", "Nova");
+  assert.match(preserved.error, /Malformed JSON/);
+  assert.equal(preserved.json, "{bad json");
+  assert.equal(preserved.preserved, true);
 });
 
 test("index.html and app.js include quick-fill container and PromptBench Lite manual import instructions", () => {
@@ -431,4 +437,155 @@ test("syncVarsJsonWithQuickFill safely handles __proto__ without mutating Object
   assert.equal(lite.error, null);
   assert.equal(lite.payload.format, "promptbench-lite/v1");
   assert.equal(lite.payload.cases[0].prompt, "Hello safe-val");
+});
+
+test("renderQuickFillInputs disables inputs and shows actionable warning while JSON is malformed", () => {
+  const inputNodes = [];
+  const makeClassList = (initial = []) => {
+    const set = new Set(initial);
+    return {
+      add: (c) => set.add(c),
+      remove: (c) => set.delete(c),
+      contains: (c) => set.has(c)
+    };
+  };
+  const containerEl = { classList: makeClassList(["hidden"]) };
+  const warningEl = { textContent: "", classList: makeClassList(["hidden"]) };
+  const gridEl = {
+    innerHTML: "",
+    appendChild(item) {
+      if (item && item._input) inputNodes.push(item._input);
+    },
+    querySelectorAll: () => inputNodes
+  };
+
+  globalThis.document = {
+    getElementById: (id) => {
+      if (id === "var-quick-fill") return containerEl;
+      if (id === "var-quick-fill-grid") return gridEl;
+      if (id === "var-quick-fill-warning") return warningEl;
+      return null;
+    },
+    createElement: (tag) => {
+      const el = {
+        tagName: tag.toUpperCase(),
+        className: "",
+        textContent: "",
+        disabled: false,
+        value: "",
+        attrs: {},
+        setAttribute(k, v) { this.attrs[k] = v; },
+        getAttribute(k) { return this.attrs[k]; },
+        addEventListener() {},
+        appendChild(child) {
+          if (child.tagName === "INPUT") el._input = child;
+        }
+      };
+      return el;
+    }
+  };
+
+  try {
+    renderQuickFillInputs({
+      keys: ["product", "audience"],
+      vars: {},
+      varsError: "Malformed JSON in variables input."
+    });
+    assert.equal(containerEl.classList.contains("hidden"), false);
+    assert.equal(warningEl.classList.contains("hidden"), false);
+    assert.match(warningEl.textContent, /Quick-Fill is disabled/i);
+    assert.equal(inputNodes.length, 2);
+    assert.equal(inputNodes.every((n) => n.disabled === true), true);
+
+    renderQuickFillInputs({
+      keys: ["product", "audience"],
+      vars: { product: "AETHER OS", audience: "engineers" },
+      varsError: null
+    });
+    assert.equal(warningEl.classList.contains("hidden"), true);
+    assert.equal(inputNodes.every((n) => n.disabled === false), true);
+    assert.equal(inputNodes[0].value, "AETHER OS");
+    assert.equal(inputNodes[1].value, "engineers");
+  } finally {
+    delete globalThis.document;
+  }
+});
+
+test("index.html uses Run Heuristic Check label, PromptBench Lite link, Copy Rendered Prompt buttons, and disabled Clear History", () => {
+  const html = fs.readFileSync(path.join(root, "index.html"), "utf8");
+  assert.match(html, /id="run-bench-btn"[^>]*>Run Heuristic Check</);
+  assert.doesNotMatch(html, /Run A\/B Benchmark/);
+  assert.match(html, /https:\/\/promptbench-lite\.amplify\.app\//);
+  assert.match(html, /id="copy-rendered-a-btn"[^>]*>Copy Rendered Prompt</);
+  assert.match(html, /id="copy-rendered-b-btn"[^>]*>Copy Rendered Prompt</);
+  assert.match(html, /id="clear-history-btn"[^>]*disabled/);
+  assert.match(html, /id="var-quick-fill-warning"/);
+});
+
+test("getRenderedPromptForVariant and copyTextToClipboard cleanly render and copy Variant A/B", async () => {
+  const state = {
+    varsInput: '{"product":"AETHER OS","audience":"engineers"}',
+    systemA: "Be concise.",
+    developerA: "Use bullets.",
+    promptA: "Pitch {{product}} to {{audience}}.",
+    systemB: "",
+    developerB: "",
+    promptB: ""
+  };
+  const renderedA = getRenderedPromptForVariant(state, "A");
+  assert.equal(renderedA.error, null);
+  assert.equal(renderedA.text, "[System]\nBe concise.\n\n[Developer]\nUse bullets.\n\n[User]\nPitch AETHER OS to engineers.");
+
+  const emptyB = getRenderedPromptForVariant(state, "B");
+  assert.match(emptyB.error, /Variant B prompt is empty/);
+
+  const badJson = getRenderedPromptForVariant({ ...state, varsInput: "{bad" }, "A");
+  assert.match(badJson.error, /Malformed JSON/);
+
+  let copied = null;
+  const ok = await copyTextToClipboard(renderedA.text, {
+    writeText: async (text) => { copied = text; }
+  });
+  assert.equal(ok, true);
+  assert.equal(copied, renderedA.text);
+});
+
+test("destructive-action guards detect unsaved edits, respect confirm responses, and toggle clear-history-btn", () => {
+  const base = {
+    varsInput: '{"a":"1"}',
+    systemA: "",
+    developerA: "",
+    promptA: "Hello",
+    systemB: "",
+    developerB: "",
+    promptB: "World"
+  };
+  assert.equal(hasUnsavedEditorChanges(base, { ...base }), false);
+  assert.equal(hasUnsavedEditorChanges({ ...base, promptA: "Edited" }, base), true);
+
+  assert.equal(confirmDestructiveAction("Confirm?", () => false), false);
+  assert.equal(confirmDestructiveAction("Confirm?", () => true), true);
+
+  const listEl = { innerHTML: "", children: [], appendChild(el) { this.children.push(el); } };
+  const clearBtn = { disabled: false };
+  globalThis.localStorage = { getItem: () => "[]" };
+  globalThis.document = {
+    getElementById: (id) => (id === "history-list" ? listEl : id === "clear-history-btn" ? clearBtn : null)
+  };
+  try {
+    renderHistory();
+    assert.equal(clearBtn.disabled, true);
+  } finally {
+    delete globalThis.localStorage;
+    delete globalThis.document;
+  }
+});
+
+test("styles.css uses white-space: pre-wrap for multiline rendered prompts and README documents Quick-Fill & heuristic check", () => {
+  const css = fs.readFileSync(path.join(root, "styles.css"), "utf8");
+  const readme = fs.readFileSync(path.join(root, "README.md"), "utf8");
+  assert.match(css, /\.rendered-prompt\s*\{[\s\S]*white-space:\s*pre-wrap/);
+  assert.match(readme, /Variable Quick-Fill/);
+  assert.match(readme, /Run Heuristic Check/);
+  assert.match(readme, /https:\/\/promptbench-lite\.amplify\.app\//);
 });

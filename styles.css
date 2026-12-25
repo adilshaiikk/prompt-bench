@@ -134,6 +134,21 @@ a:focus-visible {
   font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
   color: var(--text);
 }
+.helper-note a {
+  color: var(--cyan);
+  text-decoration: underline;
+}
+.card-footer-row {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+  margin-top: 8px;
+}
+.card-footer-row .meta {
+  margin-top: 0;
+}
 .heuristic-note {
   margin-bottom: 12px;
   font-size: 0.82rem;
@@ -208,6 +223,14 @@ a:focus-visible {
 button:disabled { opacity: 0.45; cursor: not-allowed; }
 .hidden { display: none; }
 .row { display: flex; justify-content: space-between; gap: 16px; padding: 10px 0; border-bottom: 1px solid var(--border); overflow-wrap: anywhere; }
+.rendered-prompt {
+  white-space: pre-wrap;
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 0.84rem;
+  line-height: 1.45;
+  text-align: left;
+  max-width: 72%;
+}
 
 @media (max-width: 768px) {
   .topbar {
@@ -283,6 +306,10 @@ button:disabled { opacity: 0.45; cursor: not-allowed; }
   .row {
     flex-direction: column;
     gap: 4px;
+  }
+
+  .rendered-prompt {
+    max-width: 100%;
   }
 }
 

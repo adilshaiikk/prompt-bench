@@ -82,7 +82,15 @@ function extractAllTemplateVars({
 
 function syncVarsJsonWithQuickFill(rawVarsJson, key, value) {
   const { vars, error } = parseVarsInput(rawVarsJson);
-  const nextVars = error ? {} : { ...vars };
+  if (error) {
+    return {
+      json: String(rawVarsJson ?? ""),
+      vars: {},
+      error,
+      preserved: true
+    };
+  }
+  const nextVars = { ...vars };
   Object.defineProperty(nextVars, key, {
     value,
     enumerable: true,
@@ -92,7 +100,8 @@ function syncVarsJsonWithQuickFill(rawVarsJson, key, value) {
   return {
     json: JSON.stringify(nextVars),
     vars: nextVars,
-    error: null
+    error: null,
+    preserved: false
   };
 }
 
@@ -525,23 +534,40 @@ let onQuickFillInputCallback = null;
 function renderQuickFillInputs({ keys = [], vars = {}, varsError = null, onQuickFillChange = null } = {}) {
   const containerEl = document.getElementById("var-quick-fill");
   const gridEl = document.getElementById("var-quick-fill-grid");
+  const warningEl = document.getElementById("var-quick-fill-warning");
   if (!containerEl || !gridEl) return;
 
   if (!keys.length) {
     containerEl.classList.add("hidden");
     gridEl.innerHTML = "";
+    if (warningEl) {
+      warningEl.textContent = "";
+      warningEl.classList.add("hidden");
+    }
     return;
   }
 
   containerEl.classList.remove("hidden");
+  if (warningEl) {
+    if (varsError) {
+      warningEl.textContent = "Quick-Fill is disabled while Template Variables JSON is invalid. Fix the JSON above—your raw input is preserved.";
+      warningEl.classList.remove("hidden");
+    } else {
+      warningEl.textContent = "";
+      warningEl.classList.add("hidden");
+    }
+  }
+
+  const isDisabled = Boolean(varsError);
   const existingInputs = Array.from(gridEl.querySelectorAll("input[data-var-key]"));
   const existingKeys = existingInputs.map((el) => el.getAttribute("data-var-key"));
   const sameKeys =
     existingKeys.length === keys.length && existingKeys.every((key, idx) => key === keys[idx]);
 
   if (sameKeys) {
-    if (!varsError) {
-      for (const inputEl of existingInputs) {
+    for (const inputEl of existingInputs) {
+      inputEl.disabled = isDisabled;
+      if (!varsError) {
         if (typeof document !== "undefined" && document.activeElement === inputEl) continue;
         const key = inputEl.getAttribute("data-var-key");
         const nextVal = Object.prototype.hasOwnProperty.call(vars, key) ? String(vars[key]) : "";
@@ -568,6 +594,7 @@ function renderQuickFillInputs({ keys = [], vars = {}, varsError = null, onQuick
     input.id = inputId;
     input.setAttribute("data-var-key", key);
     input.placeholder = `Value for ${key}`;
+    input.disabled = isDisabled;
     input.value = !varsError && Object.prototype.hasOwnProperty.call(vars, key) ? String(vars[key]) : "";
     input.addEventListener("input", () => {
       if (onQuickFillChange) {
@@ -595,6 +622,11 @@ function updateCounts() {
       const varsEl = document.getElementById("vars-input");
       if (!varsEl) return;
       const synced = syncVarsJsonWithQuickFill(varsEl.value, key, value);
+      if (synced.error) {
+        showExportFeedback(synced.error);
+        updateCounts();
+        return;
+      }
       varsEl.value = synced.json;
       if (onQuickFillInputCallback) {
         onQuickFillInputCallback();
@@ -658,21 +690,80 @@ function renderResults(report) {
       : "";
   const comparison = report.winner || compareHeuristic(report.scoreA, report.scoreB);
   el.innerHTML = `
-    <h3>${escapeHtml(HEURISTIC_LABEL)} — Result: ${escapeHtml(comparison)}</h3>
-    <div class="heuristic-note">Deterministic surface-level structure &amp; readability check (non-LLM). Not a semantic quality benchmark.</div>
+    <h3>${escapeHtml(HEURISTIC_LABEL)} — Higher-Scoring Variant: ${escapeHtml(comparison)}</h3>
+    <div class="heuristic-note">Deterministic surface-level structure &amp; readability check (non-LLM). Measures word count and formatting cues, not LLM output quality.</div>
     ${warningsHtml}
     <div class="row"><span>Variant A Heuristic / Est. Tokens</span><strong>${escapeHtml(report.scoreA)}/100 (${escapeHtml(report.tokensA)} tok)</strong></div>
     <div class="row"><span>Variant B Heuristic / Est. Tokens</span><strong>${escapeHtml(report.scoreB)}/100 (${escapeHtml(report.tokensB)} tok)</strong></div>
-    <div class="row"><span>Rendered A</span><span>${escapeHtml(report.renderedA)}</span></div>
-    <div class="row"><span>Rendered B</span><span>${escapeHtml(report.renderedB)}</span></div>
+    <div class="row"><span>Rendered A</span><span class="rendered-prompt">${escapeHtml(report.renderedA)}</span></div>
+    <div class="row"><span>Rendered B</span><span class="rendered-prompt">${escapeHtml(report.renderedB)}</span></div>
   `;
+}
+
+function getRenderedPromptForVariant(state, variant) {
+  const { vars, error } = parseVarsInput(state?.varsInput);
+  if (error) {
+    return { text: "", error };
+  }
+  const isA = String(variant || "").toUpperCase() === "A";
+  const raw = composeStructuredPrompt({
+    system: isA ? state?.systemA : state?.systemB,
+    developer: isA ? state?.developerA : state?.developerB,
+    user: isA ? state?.promptA : state?.promptB
+  });
+  if (!raw.trim()) {
+    return { text: "", error: `Variant ${isA ? "A" : "B"} prompt is empty.` };
+  }
+  return { text: interpolate(raw, vars), error: null };
+}
+
+async function copyTextToClipboard(text, clipboard = typeof navigator !== "undefined" ? navigator.clipboard : null) {
+  const value = String(text ?? "");
+  if (clipboard && typeof clipboard.writeText === "function") {
+    await clipboard.writeText(value);
+    return true;
+  }
+  if (typeof document !== "undefined" && typeof document.createElement === "function" && document.body && typeof document.execCommand === "function") {
+    const textarea = document.createElement("textarea");
+    textarea.value = value;
+    textarea.style.position = "fixed";
+    textarea.style.opacity = "0";
+    document.body.appendChild(textarea);
+    textarea.select();
+    try {
+      return Boolean(document.execCommand("copy"));
+    } finally {
+      textarea.remove();
+    }
+  }
+  return false;
+}
+
+function hasUnsavedEditorChanges(currentState, baselineState) {
+  if (!currentState || !baselineState) return false;
+  const keys = ["varsInput", "systemA", "developerA", "promptA", "systemB", "developerB", "promptB"];
+  return keys.some((k) => String(currentState[k] ?? "") !== String(baselineState[k] ?? ""));
+}
+
+function confirmDestructiveAction(
+  message,
+  confirmFn = typeof window !== "undefined" && typeof window.confirm === "function" ? window.confirm.bind(window) : null
+) {
+  if (typeof confirmFn === "function") {
+    return Boolean(confirmFn(message));
+  }
+  return true;
 }
 
 function renderHistory(onLoadItem) {
   const listEl = document.getElementById("history-list");
+  const clearBtn = document.getElementById("clear-history-btn");
   const history = loadHistory();
+  if (clearBtn) {
+    clearBtn.disabled = history.length === 0;
+  }
   if (!history.length) {
-    listEl.innerHTML = `<div class="meta">No benchmark runs saved yet.</div>`;
+    listEl.innerHTML = `<div class="meta">No heuristic checks saved yet.</div>`;
     return;
   }
 
@@ -793,13 +884,16 @@ if (typeof document !== "undefined") {
     const exportMdBtn = document.getElementById("export-md-btn");
     if (exportBtn) {
       exportBtn.disabled = !hasReport;
-      exportBtn.title = hasReport ? "" : "Run an A/B benchmark first";
+      exportBtn.title = hasReport ? "" : "Run a heuristic check first";
     }
     if (exportMdBtn) {
       exportMdBtn.disabled = !hasReport;
-      exportMdBtn.title = hasReport ? "" : "Run an A/B benchmark first";
+      exportMdBtn.title = hasReport ? "" : "Run a heuristic check first";
     }
   };
+
+  let baselineState = getEditorState();
+  let lastPresetValue = "";
 
   const resetStaleReport = () => {
     lastReport = null;
@@ -829,7 +923,18 @@ if (typeof document !== "undefined") {
 
   document.getElementById("preset-select").addEventListener("change", (e) => {
     const preset = PRESETS[e.target.value];
-    if (!preset) return;
+    if (!preset) {
+      lastPresetValue = "";
+      return;
+    }
+    if (
+      hasUnsavedEditorChanges(getEditorState(), baselineState) &&
+      !confirmDestructiveAction("You have unsaved prompt edits. Loading a preset will overwrite your current editor contents. Continue?")
+    ) {
+      e.target.value = lastPresetValue;
+      return;
+    }
+    lastPresetValue = e.target.value;
     document.getElementById("vars-input").value = JSON.stringify(preset.vars);
     document.getElementById("system-a").value = preset.systemA || "";
     document.getElementById("developer-a").value = preset.developerA || "";
@@ -837,10 +942,38 @@ if (typeof document !== "undefined") {
     document.getElementById("system-b").value = preset.systemB || "";
     document.getElementById("developer-b").value = preset.developerB || "";
     document.getElementById("prompt-b").value = preset.promptB;
+    baselineState = getEditorState();
     showExportFeedback("");
     resetStaleReport();
     updateCounts();
   });
+
+  const handleCopyRendered = async (variant) => {
+    const { text, error } = getRenderedPromptForVariant(getEditorState(), variant);
+    if (error) {
+      showExportFeedback(error);
+      return;
+    }
+    try {
+      const ok = await copyTextToClipboard(text);
+      if (ok) {
+        showExportFeedback(`Copied rendered Variant ${variant} prompt to clipboard.`, "info");
+      } else {
+        showExportFeedback("Could not copy to clipboard. Please copy manually.");
+      }
+    } catch {
+      showExportFeedback("Could not copy to clipboard. Please copy manually.");
+    }
+  };
+
+  const copyABtn = document.getElementById("copy-rendered-a-btn");
+  if (copyABtn) {
+    copyABtn.addEventListener("click", () => handleCopyRendered("A"));
+  }
+  const copyBBtn = document.getElementById("copy-rendered-b-btn");
+  if (copyBBtn) {
+    copyBBtn.addEventListener("click", () => handleCopyRendered("B"));
+  }
 
   document.getElementById("run-bench-btn").addEventListener("click", () => {
     const state = getEditorState();
@@ -848,7 +981,7 @@ if (typeof document !== "undefined") {
     const rawA = composeStructuredPrompt({ system: state.systemA, developer: state.developerA, user: state.promptA });
     const rawB = composeStructuredPrompt({ system: state.systemB, developer: state.developerB, user: state.promptB });
     if (varsError || (!rawA.trim() && !rawB.trim())) {
-      const msg = varsError || "Enter at least one prompt before running the benchmark.";
+      const msg = varsError || "Enter at least one prompt before running the heuristic check.";
       showExportFeedback(msg);
       const resEl = document.getElementById("bench-results");
       if (resEl) {
@@ -894,22 +1027,29 @@ if (typeof document !== "undefined") {
     saveHistory(history);
     renderHistory((loaded) => {
       lastReport = loaded;
+      baselineState = getEditorState();
       syncReportExportButtons();
     });
   });
 
   document.getElementById("clear-history-btn").addEventListener("click", () => {
+    const history = loadHistory();
+    if (!history.length) return;
+    if (!confirmDestructiveAction("Clear all saved heuristic run history? This cannot be undone.")) {
+      return;
+    }
     localStorage.removeItem(HISTORY_KEY);
     resetStaleReport();
     renderHistory((loaded) => {
       lastReport = loaded;
+      baselineState = getEditorState();
       syncReportExportButtons();
     });
   });
 
   document.getElementById("export-btn").addEventListener("click", () => {
     if (!lastReport) {
-      showExportFeedback("Run an A/B benchmark first before exporting JSON.");
+      showExportFeedback("Run a heuristic check first before exporting JSON.");
       return;
     }
     showExportFeedback("");
@@ -935,7 +1075,7 @@ if (typeof document !== "undefined") {
 
   document.getElementById("export-md-btn").addEventListener("click", () => {
     if (!lastReport) {
-      showExportFeedback("Run an A/B benchmark first before exporting Markdown.");
+      showExportFeedback("Run a heuristic check first before exporting Markdown.");
       return;
     }
     showExportFeedback("");
@@ -952,8 +1092,10 @@ if (typeof document !== "undefined") {
     const versions = loadVersions();
     versions.unshift(snapshot);
     saveVersions(versions);
+    baselineState = getEditorState();
     nameInput.value = "";
     renderVersions(() => {
+      baselineState = getEditorState();
       showExportFeedback("");
       resetStaleReport();
     });
@@ -963,9 +1105,11 @@ if (typeof document !== "undefined") {
   updateCounts();
   renderHistory((loaded) => {
     lastReport = loaded;
+    baselineState = getEditorState();
     syncReportExportButtons();
   });
   renderVersions(() => {
+    baselineState = getEditorState();
     showExportFeedback("");
     resetStaleReport();
   });
@@ -990,6 +1134,10 @@ if (typeof module !== "undefined" && module.exports) {
     scorePromptHeuristic,
     compareHeuristic,
     buildPromptBenchLitePayload,
+    getRenderedPromptForVariant,
+    copyTextToClipboard,
+    hasUnsavedEditorChanges,
+    confirmDestructiveAction,
     escapeHtml,
     loadHistory,
     renderHistory,
