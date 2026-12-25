@@ -79,7 +79,10 @@ function composeStructuredPrompt({ system = "", developer = "", user = "" } = {}
 
 function lintSingleVariant(label, combinedText) {
   const issues = [];
-  const text = String(combinedText || "").trim();
+  const text = String(combinedText || "")
+    .replace(/\[(System|Developer|User)\]\s*/gi, "")
+    .replace(/\{\{\w+\}\}/g, " ")
+    .trim();
   if (!text) return issues;
 
   // 1. Ambiguity checks
@@ -201,14 +204,24 @@ function lintPrompt({
 }
 
 function interpolate(template, vars) {
-  return String(template).replace(/\{\{(\w+)\}\}/g, (_, k) =>
+  const safeTemplate = String(template ?? "");
+  if (!vars || typeof vars !== "object") return safeTemplate;
+  return safeTemplate.replace(/\{\{(\w+)\}\}/g, (_, k) =>
     Object.prototype.hasOwnProperty.call(vars, k) ? String(vars[k]) : `{{${k}}}`
   );
 }
 
 function estimateTokens(text) {
-  const words = String(text || "").trim().split(/\s+/).filter(Boolean).length;
-  return words === 0 ? 0 : Math.ceil(words * 1.3);
+  const cleaned = String(text || "").replace(/\[(System|Developer|User)\]\s*/gi, "").trim();
+  if (!cleaned) return 0;
+  const cjkMatches = cleaned.match(/[\u4e00-\u9fff\u3040-\u30ff\uac00-\ud7af]/g) || [];
+  const nonCjk = cleaned.replace(/[\u4e00-\u9fff\u3040-\u30ff\uac00-\ud7af]/g, " ").trim();
+  const words = nonCjk ? nonCjk.split(/\s+/).filter(Boolean) : [];
+  let nonCjkTokens = 0;
+  for (const w of words) {
+    nonCjkTokens += w.length > 12 ? Math.ceil(w.length / 4) : 1.3;
+  }
+  return Math.ceil(cjkMatches.length * 1.5 + nonCjkTokens);
 }
 
 function computeContextBudget(tokens, limit) {
@@ -271,6 +284,12 @@ function buildPromptBenchLitePayload({
     });
     if (!rawPrompt.trim()) continue;
     const prompt = interpolate(rawPrompt, vars);
+    if (/\{\{\w+\}\}/.test(prompt)) {
+      return {
+        payload: null,
+        error: `Resolve all {{variables}} in ${variant.id} before exporting to PromptBench Lite.`
+      };
+    }
     cases.push({
       id: variant.id,
       prompt,
@@ -309,7 +328,9 @@ function loadHistory() {
   try {
     const raw = localStorage.getItem(HISTORY_KEY);
     const parsed = raw ? JSON.parse(raw) : [];
-    return Array.isArray(parsed) ? parsed : [];
+    return Array.isArray(parsed)
+      ? parsed.filter((item) => item && typeof item === "object" && !Array.isArray(item))
+      : [];
   } catch {
     return [];
   }
@@ -318,8 +339,13 @@ function loadHistory() {
 function saveHistory(history) {
   try {
     localStorage.setItem(HISTORY_KEY, JSON.stringify(history.slice(0, 20)));
-  } catch {
-    // Ignore storage quota errors
+    return true;
+  } catch (err) {
+    if (err && err.name === "QuotaExceededError" && typeof document !== "undefined") {
+      const errEl = document.getElementById("vars-error");
+      if (errEl) errEl.textContent = "Storage quota exceeded; could not save run history.";
+    }
+    return false;
   }
 }
 
@@ -354,18 +380,25 @@ function loadVersions(storage = typeof localStorage !== "undefined" ? localStora
   try {
     const raw = storage.getItem(VERSIONS_KEY);
     const parsed = raw ? JSON.parse(raw) : [];
-    return Array.isArray(parsed) ? parsed : [];
+    return Array.isArray(parsed)
+      ? parsed.filter((item) => item && typeof item === "object" && !Array.isArray(item))
+      : [];
   } catch {
     return [];
   }
 }
 
 function saveVersions(versions, storage = typeof localStorage !== "undefined" ? localStorage : null) {
-  if (!storage) return;
+  if (!storage) return false;
   try {
     storage.setItem(VERSIONS_KEY, JSON.stringify(versions.slice(0, 30)));
-  } catch {
-    // Ignore storage quota errors
+    return true;
+  } catch (err) {
+    if (err && err.name === "QuotaExceededError" && typeof document !== "undefined") {
+      const errEl = document.getElementById("vars-error");
+      if (errEl) errEl.textContent = "Storage quota exceeded; could not save version.";
+    }
+    return false;
   }
 }
 
@@ -642,9 +675,17 @@ if (typeof document !== "undefined") {
     }
   };
 
+  const resetStaleReport = () => {
+    lastReport = null;
+    const resEl = document.getElementById("bench-results");
+    if (resEl) resEl.innerHTML = "";
+    syncReportExportButtons();
+  };
+
   for (const id of ["vars-input", "system-a", "developer-a", "prompt-a", "system-b", "developer-b", "prompt-b"]) {
     document.getElementById(id).addEventListener("input", () => {
       showExportFeedback("");
+      resetStaleReport();
       updateCounts();
     });
   }
@@ -662,15 +703,23 @@ if (typeof document !== "undefined") {
     document.getElementById("developer-b").value = preset.developerB || "";
     document.getElementById("prompt-b").value = preset.promptB;
     showExportFeedback("");
+    resetStaleReport();
     updateCounts();
   });
 
   document.getElementById("run-bench-btn").addEventListener("click", () => {
     const state = getEditorState();
     const { vars, error: varsError } = parseVarsInput(state.varsInput);
-    const lint = lintPrompt({ ...state, vars, varsError });
     const rawA = composeStructuredPrompt({ system: state.systemA, developer: state.developerA, user: state.promptA });
     const rawB = composeStructuredPrompt({ system: state.systemB, developer: state.developerB, user: state.promptB });
+    if (varsError || (!rawA.trim() && !rawB.trim())) {
+      const msg = varsError || "Enter at least one prompt before running the benchmark.";
+      showExportFeedback(msg);
+      const resEl = document.getElementById("bench-results");
+      if (resEl) resEl.innerHTML = `<div class="lint-warnings" role="alert">${escapeHtml(msg)}</div>`;
+      return;
+    }
+    const lint = lintPrompt({ ...state, vars, varsError });
     const renderedA = interpolate(rawA, vars);
     const renderedB = interpolate(rawB, vars);
     const scoreA = scorePromptHeuristic(renderedA);
@@ -713,6 +762,7 @@ if (typeof document !== "undefined") {
 
   document.getElementById("clear-history-btn").addEventListener("click", () => {
     localStorage.removeItem(HISTORY_KEY);
+    resetStaleReport();
     renderHistory((loaded) => {
       lastReport = loaded;
       syncReportExportButtons();

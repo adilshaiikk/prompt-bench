@@ -308,3 +308,30 @@ test("index.html associates a label with vars-input and loadHistory guards non-a
     }
   }
 });
+
+test("buildPromptBenchLitePayload blocks unresolved {{vars}} before export", () => {
+  const { payload, error } = buildPromptBenchLitePayload({
+    promptA: "Hello {{missing_var}}",
+    varsInput: "{}"
+  });
+  assert.equal(payload, null);
+  assert.match(error, /Resolve all \{\{variables\}\}/);
+});
+
+test("interpolate handles null vars and estimateTokens handles CJK and role markers", () => {
+  assert.equal(interpolate("Hello {{name}}", null), "Hello {{name}}");
+  const plainTokens = estimateTokens("Hello world");
+  const markerTokens = estimateTokens("[System] Hello world");
+  assert.equal(markerTokens, plainTokens);
+  assert.ok(estimateTokens("你好世界") >= 4);
+});
+
+test("loadHistory and loadVersions recover safely from corrupted [null] entries", () => {
+  const fakeStorage = {
+    getItem: () => JSON.stringify([null, "bad", 123, { id: "v1", name: "ok" }]),
+    setItem: () => {}
+  };
+  const versions = loadVersions(fakeStorage);
+  assert.equal(versions.length, 1);
+  assert.equal(versions[0].id, "v1");
+});
