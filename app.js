@@ -343,7 +343,10 @@ function saveHistory(history) {
   } catch (err) {
     if (err && err.name === "QuotaExceededError" && typeof document !== "undefined") {
       const errEl = document.getElementById("vars-error");
-      if (errEl) errEl.textContent = "Storage quota exceeded; could not save run history.";
+      if (errEl) {
+        errEl.textContent = "Storage quota exceeded; could not save run history.";
+        errEl.classList.remove("hidden");
+      }
     }
     return false;
   }
@@ -396,7 +399,10 @@ function saveVersions(versions, storage = typeof localStorage !== "undefined" ? 
   } catch (err) {
     if (err && err.name === "QuotaExceededError" && typeof document !== "undefined") {
       const errEl = document.getElementById("vars-error");
-      if (errEl) errEl.textContent = "Storage quota exceeded; could not save version.";
+      if (errEl) {
+        errEl.textContent = "Storage quota exceeded; could not save version.";
+        errEl.classList.remove("hidden");
+      }
     }
     return false;
   }
@@ -580,7 +586,7 @@ function renderHistory(onLoadItem) {
   });
 }
 
-function renderVersions() {
+function renderVersions(onRestoreItem) {
   const listEl = document.getElementById("version-list");
   if (!listEl) return;
   const versions = loadVersions();
@@ -611,6 +617,7 @@ function renderVersions() {
       document.getElementById("system-b").value = target.systemB || "";
       document.getElementById("developer-b").value = target.developerB || "";
       document.getElementById("prompt-b").value = target.promptB;
+      if (onRestoreItem) onRestoreItem(target);
       updateCounts();
     });
     listEl.appendChild(row);
@@ -678,7 +685,10 @@ if (typeof document !== "undefined") {
   const resetStaleReport = () => {
     lastReport = null;
     const resEl = document.getElementById("bench-results");
-    if (resEl) resEl.innerHTML = "";
+    if (resEl) {
+      resEl.innerHTML = "";
+      resEl.classList.add("hidden");
+    }
     syncReportExportButtons();
   };
 
@@ -716,7 +726,10 @@ if (typeof document !== "undefined") {
       const msg = varsError || "Enter at least one prompt before running the benchmark.";
       showExportFeedback(msg);
       const resEl = document.getElementById("bench-results");
-      if (resEl) resEl.innerHTML = `<div class="lint-warnings" role="alert">${escapeHtml(msg)}</div>`;
+      if (resEl) {
+        resEl.classList.remove("hidden");
+        resEl.innerHTML = `<div class="lint-warnings" role="alert">${escapeHtml(msg)}</div>`;
+      }
       return;
     }
     const lint = lintPrompt({ ...state, vars, varsError });
@@ -812,7 +825,10 @@ if (typeof document !== "undefined") {
     versions.unshift(snapshot);
     saveVersions(versions);
     nameInput.value = "";
-    renderVersions();
+    renderVersions(() => {
+      showExportFeedback("");
+      resetStaleReport();
+    });
   });
 
   syncReportExportButtons();
@@ -821,7 +837,10 @@ if (typeof document !== "undefined") {
     lastReport = loaded;
     syncReportExportButtons();
   });
-  renderVersions();
+  renderVersions(() => {
+    showExportFeedback("");
+    resetStaleReport();
+  });
 }
 
 if (typeof module !== "undefined" && module.exports) {

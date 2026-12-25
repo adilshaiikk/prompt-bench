@@ -335,3 +335,27 @@ test("loadHistory and loadVersions recover safely from corrupted [null] entries"
   assert.equal(versions.length, 1);
   assert.equal(versions[0].id, "v1");
 });
+
+test("saveVersions un-hides #vars-error on QuotaExceededError", () => {
+  let removedHidden = false;
+  const errEl = {
+    textContent: "",
+    classList: { remove: (cls) => { if (cls === "hidden") removedHidden = true; } }
+  };
+  globalThis.document = { getElementById: (id) => (id === "vars-error" ? errEl : null) };
+  try {
+    const quotaStorage = {
+      setItem: () => {
+        const err = new Error("Quota");
+        err.name = "QuotaExceededError";
+        throw err;
+      }
+    };
+    const ok = saveVersions([{ id: "v1" }], quotaStorage);
+    assert.equal(ok, false);
+    assert.match(errEl.textContent, /Storage quota exceeded/);
+    assert.equal(removedHidden, true);
+  } finally {
+    delete globalThis.document;
+  }
+});
