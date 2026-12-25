@@ -10,6 +10,8 @@ const {
   HEURISTIC_LABEL,
   CONTEXT_WINDOWS,
   parseVarsInput,
+  extractAllTemplateVars,
+  syncVarsJsonWithQuickFill,
   composeStructuredPrompt,
   lintPrompt,
   interpolate,
@@ -354,8 +356,79 @@ test("saveVersions un-hides #vars-error on QuotaExceededError", () => {
     const ok = saveVersions([{ id: "v1" }], quotaStorage);
     assert.equal(ok, false);
     assert.match(errEl.textContent, /Storage quota exceeded/);
-    assert.equal(removedHidden, true);
+    assert.ok(removedHidden);
   } finally {
     delete globalThis.document;
   }
+});
+
+test("extractAllTemplateVars and syncVarsJsonWithQuickFill support bidirectional variable quick-fill", () => {
+  const keys = extractAllTemplateVars({
+    systemA: "Role for {{org}}",
+    developerA: "Use {{format}}",
+    promptA: "Pitch {{product}} to {{audience}}",
+    systemB: "Audit {{product}}",
+    developerB: "",
+    promptB: "Compare {{product}} and {{competitor}}"
+  });
+  assert.deepEqual(keys, ["org", "format", "product", "audience", "competitor"]);
+
+  const updated = syncVarsJsonWithQuickFill('{"product":"Aether","extra":"keep"}', "audience", "engineers");
+  assert.equal(updated.error, null);
+  assert.deepEqual(JSON.parse(updated.json), {
+    product: "Aether",
+    extra: "keep",
+    audience: "engineers"
+  });
+
+  const recovered = syncVarsJsonWithQuickFill("{bad json", "product", "Nova");
+  assert.equal(recovered.error, null);
+  assert.deepEqual(JSON.parse(recovered.json), { product: "Nova" });
+});
+
+test("index.html and app.js include quick-fill container and PromptBench Lite manual import instructions", () => {
+  const html = fs.readFileSync(path.join(root, "index.html"), "utf8");
+  const js = fs.readFileSync(path.join(root, "app.js"), "utf8");
+  assert.match(html, /id="var-quick-fill"/);
+  assert.match(html, /id="var-quick-fill-grid"/);
+  assert.match(html, /id="lite-export-help"/);
+  assert.match(html, /PromptBench Lite/);
+  assert.match(js, /Exported promptbench-lite\.json \(promptbench-lite\/v1\)\. Manual import:/);
+});
+
+test("styles.css defines @media (max-width: 640px) topbar rules and :focus-visible indicators", () => {
+  const css = fs.readFileSync(path.join(root, "styles.css"), "utf8");
+  assert.match(css, /@media\s*\(max-width:\s*640px\)/);
+  assert.match(css, /\.topbar\s*\{[\s\S]*flex-direction:\s*column/);
+  assert.match(css, /button:focus-visible/);
+  assert.match(css, /input:focus-visible/);
+  assert.match(css, /textarea:focus-visible/);
+  assert.match(css, /select:focus-visible/);
+  assert.match(css, /\.input-invalid:focus-visible/);
+});
+
+test("syncVarsJsonWithQuickFill safely handles __proto__ without mutating Object.prototype", () => {
+  const keys = extractAllTemplateVars({ promptA: "Hello {{__proto__}}" });
+  assert.deepEqual(keys, ["__proto__"]);
+
+  const updated = syncVarsJsonWithQuickFill('{"product":"Aether"}', "__proto__", "safe-val");
+  assert.equal(updated.error, null);
+  assert.equal(Object.getPrototypeOf(updated.vars), Object.prototype);
+  assert.equal(Object.prototype.hasOwnProperty.call(updated.vars, "__proto__"), true);
+  assert.equal(Object.getOwnPropertyDescriptor(updated.vars, "__proto__").value, "safe-val");
+  assert.equal(updated.json, '{"product":"Aether","__proto__":"safe-val"}');
+
+  const roundTrip = parseVarsInput(updated.json);
+  assert.equal(roundTrip.error, null);
+  assert.equal(Object.prototype.hasOwnProperty.call(roundTrip.vars, "__proto__"), true);
+  assert.equal(interpolate("Hello {{__proto__}}", roundTrip.vars), "Hello safe-val");
+
+  const lite = buildPromptBenchLitePayload({
+    promptA: "Hello {{__proto__}}",
+    varsInput: updated.json,
+    exportedAt: "2026-12-25T00:00:00.000Z"
+  });
+  assert.equal(lite.error, null);
+  assert.equal(lite.payload.format, "promptbench-lite/v1");
+  assert.equal(lite.payload.cases[0].prompt, "Hello safe-val");
 });

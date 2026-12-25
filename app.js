@@ -63,6 +63,39 @@ function extractTemplateVars(template) {
   return Array.from(keys);
 }
 
+function extractAllTemplateVars({
+  systemA = "",
+  developerA = "",
+  promptA = "",
+  systemB = "",
+  developerB = "",
+  promptB = ""
+} = {}) {
+  const keys = new Set();
+  for (const field of [systemA, developerA, promptA, systemB, developerB, promptB]) {
+    for (const key of extractTemplateVars(field)) {
+      keys.add(key);
+    }
+  }
+  return Array.from(keys);
+}
+
+function syncVarsJsonWithQuickFill(rawVarsJson, key, value) {
+  const { vars, error } = parseVarsInput(rawVarsJson);
+  const nextVars = error ? {} : { ...vars };
+  Object.defineProperty(nextVars, key, {
+    value,
+    enumerable: true,
+    writable: true,
+    configurable: true
+  });
+  return {
+    json: JSON.stringify(nextVars),
+    vars: nextVars,
+    error: null
+  };
+}
+
 function composeStructuredPrompt({ system = "", developer = "", user = "" } = {}) {
   const sys = String(system || "").trim();
   const dev = String(developer || "").trim();
@@ -469,22 +502,108 @@ function setVarsValidationUI(error) {
   }
 }
 
-function showExportFeedback(message) {
+function showExportFeedback(message, variant = "warn") {
   const el = document.getElementById("export-feedback");
   if (!el) return;
   if (!message) {
     el.textContent = "";
+    el.classList.remove("export-feedback--info");
     el.classList.add("hidden");
     return;
   }
   el.textContent = message;
+  if (variant === "info") {
+    el.classList.add("export-feedback--info");
+  } else {
+    el.classList.remove("export-feedback--info");
+  }
   el.classList.remove("hidden");
+}
+
+let onQuickFillInputCallback = null;
+
+function renderQuickFillInputs({ keys = [], vars = {}, varsError = null, onQuickFillChange = null } = {}) {
+  const containerEl = document.getElementById("var-quick-fill");
+  const gridEl = document.getElementById("var-quick-fill-grid");
+  if (!containerEl || !gridEl) return;
+
+  if (!keys.length) {
+    containerEl.classList.add("hidden");
+    gridEl.innerHTML = "";
+    return;
+  }
+
+  containerEl.classList.remove("hidden");
+  const existingInputs = Array.from(gridEl.querySelectorAll("input[data-var-key]"));
+  const existingKeys = existingInputs.map((el) => el.getAttribute("data-var-key"));
+  const sameKeys =
+    existingKeys.length === keys.length && existingKeys.every((key, idx) => key === keys[idx]);
+
+  if (sameKeys) {
+    if (!varsError) {
+      for (const inputEl of existingInputs) {
+        if (typeof document !== "undefined" && document.activeElement === inputEl) continue;
+        const key = inputEl.getAttribute("data-var-key");
+        const nextVal = Object.prototype.hasOwnProperty.call(vars, key) ? String(vars[key]) : "";
+        if (inputEl.value !== nextVal) {
+          inputEl.value = nextVal;
+        }
+      }
+    }
+    return;
+  }
+
+  gridEl.innerHTML = "";
+  for (const key of keys) {
+    const item = document.createElement("div");
+    item.className = "var-quick-fill-item";
+
+    const label = document.createElement("label");
+    const inputId = `var-qf-${key}`;
+    label.htmlFor = inputId;
+    label.textContent = `{{${key}}}`;
+
+    const input = document.createElement("input");
+    input.type = "text";
+    input.id = inputId;
+    input.setAttribute("data-var-key", key);
+    input.placeholder = `Value for ${key}`;
+    input.value = !varsError && Object.prototype.hasOwnProperty.call(vars, key) ? String(vars[key]) : "";
+    input.addEventListener("input", () => {
+      if (onQuickFillChange) {
+        onQuickFillChange(key, input.value);
+      }
+    });
+
+    item.appendChild(label);
+    item.appendChild(input);
+    gridEl.appendChild(item);
+  }
 }
 
 function updateCounts() {
   const state = getEditorState();
   const { vars, error } = parseVarsInput(state.varsInput);
   setVarsValidationUI(error);
+
+  const detectedKeys = extractAllTemplateVars(state);
+  renderQuickFillInputs({
+    keys: detectedKeys,
+    vars,
+    varsError: error,
+    onQuickFillChange: (key, value) => {
+      const varsEl = document.getElementById("vars-input");
+      if (!varsEl) return;
+      const synced = syncVarsJsonWithQuickFill(varsEl.value, key, value);
+      varsEl.value = synced.json;
+      if (onQuickFillInputCallback) {
+        onQuickFillInputCallback();
+      } else {
+        showExportFeedback("");
+        updateCounts();
+      }
+    }
+  });
 
   const combinedA = interpolate(
     composeStructuredPrompt({ system: state.systemA, developer: state.developerA, user: state.promptA }),
@@ -692,6 +811,12 @@ if (typeof document !== "undefined") {
     syncReportExportButtons();
   };
 
+  onQuickFillInputCallback = () => {
+    showExportFeedback("");
+    resetStaleReport();
+    updateCounts();
+  };
+
   for (const id of ["vars-input", "system-a", "developer-a", "prompt-a", "system-b", "developer-b", "prompt-b"]) {
     document.getElementById(id).addEventListener("input", () => {
       showExportFeedback("");
@@ -801,7 +926,10 @@ if (typeof document !== "undefined") {
       showExportFeedback(error || "Nothing to export for PromptBench Lite.");
       return;
     }
-    showExportFeedback("");
+    showExportFeedback(
+      "Exported promptbench-lite.json (promptbench-lite/v1). Manual import: open PromptBench Lite and load promptbench-lite.json.",
+      "info"
+    );
     downloadFile(JSON.stringify(payload, null, 2), "promptbench-lite.json", "application/json");
   });
 
@@ -849,6 +977,9 @@ if (typeof module !== "undefined" && module.exports) {
     CONTEXT_WINDOWS,
     parseVarsInput,
     extractTemplateVars,
+    extractAllTemplateVars,
+    syncVarsJsonWithQuickFill,
+    renderQuickFillInputs,
     composeStructuredPrompt,
     lintPrompt,
     interpolate,

@@ -48,6 +48,16 @@
         <input id="vars-input" type="text" value='{"product": "AETHER OS", "audience": "engineers"}' aria-describedby="vars-error" />
       </div>
       <div id="vars-error" class="inline-error hidden" role="alert" aria-live="polite"></div>
+      <div id="var-quick-fill" class="var-quick-fill hidden">
+        <div class="var-quick-fill-header">
+          <span class="field-label">Variable Quick-Fill</span>
+          <span class="var-quick-fill-hint">Auto-detected from <code>{{var}}</code> placeholders &middot; synced with JSON</span>
+        </div>
+        <div id="var-quick-fill-grid" class="var-quick-fill-grid"></div>
+      </div>
+      <p id="lite-export-help" class="helper-note">
+        <strong>PromptBench Lite Export/Import:</strong> Click <em>Export for PromptBench Lite</em> to download <code>promptbench-lite.json</code> (<code>promptbench-lite/v1</code>), then manually import or load that JSON file inside PromptBench Lite.
+      </p>
     </section>
 
     <section class="grid-2">
