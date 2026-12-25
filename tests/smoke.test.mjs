@@ -406,3 +406,29 @@ test("styles.css defines @media (max-width: 640px) topbar rules and :focus-visib
   assert.match(css, /select:focus-visible/);
   assert.match(css, /\.input-invalid:focus-visible/);
 });
+
+test("syncVarsJsonWithQuickFill safely handles __proto__ without mutating Object.prototype", () => {
+  const keys = extractAllTemplateVars({ promptA: "Hello {{__proto__}}" });
+  assert.deepEqual(keys, ["__proto__"]);
+
+  const updated = syncVarsJsonWithQuickFill('{"product":"Aether"}', "__proto__", "safe-val");
+  assert.equal(updated.error, null);
+  assert.equal(Object.getPrototypeOf(updated.vars), Object.prototype);
+  assert.equal(Object.prototype.hasOwnProperty.call(updated.vars, "__proto__"), true);
+  assert.equal(Object.getOwnPropertyDescriptor(updated.vars, "__proto__").value, "safe-val");
+  assert.equal(updated.json, '{"product":"Aether","__proto__":"safe-val"}');
+
+  const roundTrip = parseVarsInput(updated.json);
+  assert.equal(roundTrip.error, null);
+  assert.equal(Object.prototype.hasOwnProperty.call(roundTrip.vars, "__proto__"), true);
+  assert.equal(interpolate("Hello {{__proto__}}", roundTrip.vars), "Hello safe-val");
+
+  const lite = buildPromptBenchLitePayload({
+    promptA: "Hello {{__proto__}}",
+    varsInput: updated.json,
+    exportedAt: "2026-12-25T00:00:00.000Z"
+  });
+  assert.equal(lite.error, null);
+  assert.equal(lite.payload.format, "promptbench-lite/v1");
+  assert.equal(lite.payload.cases[0].prompt, "Hello safe-val");
+});

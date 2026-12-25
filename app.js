@@ -83,7 +83,12 @@ function extractAllTemplateVars({
 function syncVarsJsonWithQuickFill(rawVarsJson, key, value) {
   const { vars, error } = parseVarsInput(rawVarsJson);
   const nextVars = error ? {} : { ...vars };
-  nextVars[key] = value;
+  Object.defineProperty(nextVars, key, {
+    value,
+    enumerable: true,
+    writable: true,
+    configurable: true
+  });
   return {
     json: JSON.stringify(nextVars),
     vars: nextVars,
