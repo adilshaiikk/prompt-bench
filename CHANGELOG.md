@@ -2,6 +2,17 @@
 
 All notable changes to this project will be documented in this file.
 
+## [1.4.1] - 2026-12-25
+
+### Added
+- Responsive mobile topbar layout and wrapping adjustments for smaller viewports
+- Explicit `:focus-visible` keyboard focus indicators across interactive controls
+- Bidirectional Variable Quick-Fill UI syncing detected `{{variable}}` placeholders with `#vars-input` JSON
+- PromptBench Lite manual import instructions accompanying the `promptbench-lite/v1` export flow
+
+### Fixed
+- Defined Variable Quick-Fill keys via `Object.defineProperty` to prevent `__proto__` prototype-pollution issues
+
 ## [1.4.0] - 2026-12-24
 
 ### Added
