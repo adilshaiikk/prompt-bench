@@ -78,4 +78,5 @@ All pure functions (`parseVarsInput`, `extractAllTemplateVars`, `syncVarsJsonWit
 - **Continuous Integration ([`.github/workflows/ci.yml`](../.github/workflows/ci.yml)):** Runs on every `push` and `pull_request` to `master` / `main` on `ubuntu-latest` with Node.js `20`:
   - `node --check app.js`
   - `node --test tests/smoke.test.mjs`
+  - `node --test tests/docs.test.mjs`
 - **GitHub Pages:** Because the app is pure static HTML/CSS/JS with relative asset paths (`styles.css`, `app.js`), it deploys directly from the repository root to [https://adilshaiikk.github.io/prompt-bench/](https://adilshaiikk.github.io/prompt-bench/) without a build pipeline.
