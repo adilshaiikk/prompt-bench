@@ -962,3 +962,350 @@ test("Phase 3 identity hardening: resendConfirmation 429, updatePassword/updateE
   assert.match(html, /id="account-export-btn"/);
   assert.match(html, /id="account-delete-btn"/);
 });
+
+test("Phase 4 regression: expired session without refresh token clears storage and emits SESSION_EXPIRED", async () => {
+  const sessStore = createMockStorage();
+  const localStore = createMockStorage();
+  const events = [];
+  const nowMs = 1_700_000_000_000;
+  const expiredSession = {
+    access_token: "tok-expired",
+    refresh_token: null,
+    expires_at: Math.floor(nowMs / 1000) - 10,
+    user: { id: "u-exp", email: "exp@example.com" }
+  };
+  localStore.setItem(identity.SESSION_KEY, JSON.stringify(expiredSession));
+
+  const client = identity.createIdentityClient({
+    supabaseUrl: "https://example.supabase.co",
+    supabaseAnonKey: "anon-key",
+    sessionStorage: sessStore,
+    localStorage: localStore,
+    fetch: async () => { throw new Error("fetch must not be called without refresh_token"); },
+    now: () => nowMs
+  });
+  client.onAuthStateChange((evt, sess) => events.push({ evt, sess }));
+
+  const restored = await client.restoreSession();
+  assert.equal(restored, null);
+  assert.equal(client.getSession(), null);
+  assert.equal(localStore.getItem(identity.SESSION_KEY), null);
+  assert.equal(sessStore.getItem(identity.SESSION_KEY), null);
+  assert.ok(events.some((e) => e.evt === "SESSION_EXPIRED" && e.sess === null));
+
+  // Re-seed an active session that expires before getAccessToken() runs
+  events.length = 0;
+  let clock = nowMs;
+  const client2 = identity.createIdentityClient({
+    supabaseUrl: "https://example.supabase.co",
+    supabaseAnonKey: "anon-key",
+    sessionStorage: sessStore,
+    localStorage: localStore,
+    fetch: async () => { throw new Error("fetch must not be called without refresh_token"); },
+    now: () => clock
+  });
+  sessStore.setItem(identity.SESSION_KEY, JSON.stringify({
+    access_token: "tok-soon",
+    refresh_token: null,
+    expires_at: Math.floor(nowMs / 1000) + 120,
+    user: { id: "u-exp2", email: "exp2@example.com" }
+  }));
+  client2.onAuthStateChange((evt) => events.push(evt));
+  assert.ok(await client2.restoreSession());
+
+  clock = nowMs + 100 * 1000; // within REFRESH_MARGIN_SEC (60s)
+  const tok = await client2.getAccessToken();
+  assert.equal(tok, null);
+  assert.equal(sessStore.getItem(identity.SESSION_KEY), null);
+  assert.ok(events.includes("SESSION_EXPIRED"));
+
+  client.destroy();
+  client2.destroy();
+});
+
+test("Phase 4 regression: refresh failure clears session, emits SESSION_EXPIRED, and fails closed", async () => {
+  const sessStore = createMockStorage();
+  const localStore = createMockStorage();
+  const events = [];
+  const nowMs = 1_700_000_000_000;
+
+  sessStore.setItem(identity.SESSION_KEY, JSON.stringify({
+    access_token: "tok-old",
+    refresh_token: "ref-revoked",
+    expires_at: Math.floor(nowMs / 1000) - 5,
+    user: { id: "u-ref", email: "ref@example.com" }
+  }));
+
+  let refreshAttempts = 0;
+  const client = identity.createIdentityClient({
+    supabaseUrl: "https://example.supabase.co",
+    supabaseAnonKey: "anon-key",
+    sessionStorage: sessStore,
+    localStorage: localStore,
+    fetch: async (url) => {
+      if (url.includes("/auth/v1/token?grant_type=refresh_token")) {
+        refreshAttempts += 1;
+        return {
+          ok: false,
+          status: 400,
+          text: async () => JSON.stringify({ error: "invalid_grant", error_description: "Refresh Token Not Found" })
+        };
+      }
+      return { ok: true, status: 200, text: async () => "{}" };
+    },
+    now: () => nowMs
+  });
+  client.onAuthStateChange((evt, sess) => events.push({ evt, sess }));
+
+  const restored = await client.restoreSession();
+  assert.equal(restored, null);
+  assert.equal(refreshAttempts, 1);
+  assert.equal(client.getSession(), null);
+  assert.equal(sessStore.getItem(identity.SESSION_KEY), null);
+  assert.equal(localStore.getItem(identity.SESSION_KEY), null);
+  assert.ok(events.some((e) => e.evt === "SESSION_EXPIRED" && e.sess === null));
+
+  // Direct refreshSession() rejects and stays cleared when called on active session
+  let clock = nowMs;
+  sessStore.setItem(identity.SESSION_KEY, JSON.stringify({
+    access_token: "tok-active",
+    refresh_token: "ref-bad",
+    expires_at: Math.floor(nowMs / 1000) + 3600,
+    user: { id: "u-ref2", email: "ref2@example.com" }
+  }));
+  events.length = 0;
+  const client2 = identity.createIdentityClient({
+    supabaseUrl: "https://example.supabase.co",
+    supabaseAnonKey: "anon-key",
+    sessionStorage: sessStore,
+    localStorage: localStore,
+    fetch: async () => ({
+      ok: false,
+      status: 401,
+      text: async () => JSON.stringify({ message: "Invalid refresh token" })
+    }),
+    now: () => clock
+  });
+  client2.onAuthStateChange((evt) => events.push(evt));
+  await client2.restoreSession();
+  await assert.rejects(() => client2.refreshSession(), (err) => err.status === 401 && /Invalid refresh token/i.test(err.message));
+  assert.equal(client2.getSession(), null);
+  assert.equal(sessStore.getItem(identity.SESSION_KEY), null);
+  assert.ok(events.includes("SESSION_EXPIRED"));
+
+  client.destroy();
+  client2.destroy();
+});
+
+test("Phase 4 regression: network failure propagates cleanly on auth/data calls and still clears session on signOut", async () => {
+  const sessStore = createMockStorage();
+  const localStore = createMockStorage();
+  const events = [];
+  const nowMs = 1_700_000_000_000;
+
+  const client = identity.createIdentityClient({
+    supabaseUrl: "https://example.supabase.co",
+    supabaseAnonKey: "anon-key",
+    sessionStorage: sessStore,
+    localStorage: localStore,
+    fetch: async () => {
+      throw new TypeError("Failed to fetch");
+    },
+    now: () => nowMs
+  });
+  client.onAuthStateChange((evt) => events.push(evt));
+
+  await assert.rejects(
+    () => client.signInWithPassword({ email: "net@example.com", password: "secret" }),
+    (err) => err instanceof TypeError && /Failed to fetch/.test(err.message)
+  );
+
+  // Restore an expired session during a network outage -> clears session and emits SESSION_EXPIRED
+  localStore.setItem(identity.SESSION_KEY, JSON.stringify({
+    access_token: "tok-net",
+    refresh_token: "ref-net",
+    expires_at: Math.floor(nowMs / 1000) - 1,
+    user: { id: "u-net", email: "net@example.com" }
+  }));
+  const restored = await client.restoreSession();
+  assert.equal(restored, null);
+  assert.equal(localStore.getItem(identity.SESSION_KEY), null);
+  assert.ok(events.includes("SESSION_EXPIRED"));
+
+  // signOut clears local session even if remote logout throws a network error
+  events.length = 0;
+  sessStore.setItem(identity.SESSION_KEY, JSON.stringify({
+    access_token: "tok-live",
+    refresh_token: "ref-live",
+    expires_at: Math.floor(nowMs / 1000) + 3600,
+    user: { id: "u-net2", email: "net2@example.com" }
+  }));
+  await client.restoreSession();
+  const out = await client.signOut("global");
+  assert.deepEqual(out, { ok: true, scope: "global" });
+  assert.equal(client.getSession(), null);
+  assert.equal(sessStore.getItem(identity.SESSION_KEY), null);
+  assert.ok(events.includes("SIGNED_OUT"));
+
+  client.destroy();
+});
+
+test("Phase 4 regression: local-only mode never calls fetch and config.example.js contains no secrets", async () => {
+  const sessStore = createMockStorage();
+  const localStore = createMockStorage();
+  let fetchCalled = false;
+
+  const client = identity.createIdentityClient({
+    window: {},
+    document: null,
+    sessionStorage: sessStore,
+    localStorage: localStore,
+    fetch: async () => {
+      fetchCalled = true;
+      throw new Error("Should not call fetch in local-only mode");
+    }
+  });
+
+  assert.equal(client.isConfigured(), false);
+  assert.equal(await client.restoreSession(), null);
+  assert.equal(client.getUser(), null);
+  await assert.rejects(
+    () => client.signInWithPassword({ email: "local@example.com", password: "pw" }),
+    /local-only mode/i
+  );
+  await assert.rejects(
+    () => client.buildOAuthAuthorizeUrl({ provider: "github", redirectTo: "https://app.local/" }),
+    /local-only mode/i
+  );
+  await assert.rejects(
+    () => client.fetchSavedPrompts("u-local"),
+    /local-only mode/i
+  );
+  const out = await client.signOut("local");
+  assert.deepEqual(out, { ok: true, scope: "local" });
+  assert.equal(fetchCalled, false);
+  client.destroy();
+
+  // Verify config.example.js template has placeholders only and no real secrets
+  const cfgPath = path.join(root, "config.example.js");
+  assert.ok(fs.existsSync(cfgPath), "config.example.js must exist");
+  const cfgText = fs.readFileSync(cfgPath, "utf8");
+  assert.match(cfgText, /__NVM_IDENTITY_CONFIG__/);
+  assert.match(cfgText, /YOUR_PROJECT_REF\.supabase\.co/);
+  assert.match(cfgText, /YOUR_PUBLIC_ANON_KEY/);
+  assert.doesNotMatch(cfgText, /eyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}/);
+  assert.doesNotMatch(cfgText, /https:\/\/(?!YOUR_PROJECT_REF)[a-z0-9-]+\.supabase\.co/i);
+
+  // Verify index.html uses relative base paths for GitHub Pages (/prompt-bench/)
+  const html = fs.readFileSync(path.join(root, "index.html"), "utf8");
+  assert.match(html, /href="styles\.css"/);
+  assert.match(html, /src="identityClient\.js"/);
+  assert.match(html, /src="app\.js"/);
+  assert.doesNotMatch(html, /(?:href|src)="\/(?:styles\.css|identityClient\.js|app\.js)"/);
+  assert.doesNotMatch(html, /config\.example\.js/);
+});
+
+test("Phase 4 regression: Supabase 503 unavailable, 429 resend limit, deleteAccount failure preserves session, and snapshot_json mappers", async () => {
+  const sessStore = createMockStorage();
+  const localStore = createMockStorage();
+  const nowMs = 1_700_000_000_000;
+  sessStore.setItem(identity.SESSION_KEY, JSON.stringify({
+    access_token: "tok-avail",
+    refresh_token: "ref-avail",
+    expires_at: Math.floor(nowMs / 1000) + 3600,
+    user: { id: "u-avail", email: "avail@example.com" }
+  }));
+
+  const client = identity.createIdentityClient({
+    supabaseUrl: "https://example.supabase.co",
+    supabaseAnonKey: "anon-key",
+    sessionStorage: sessStore,
+    localStorage: localStore,
+    fetch: async (url) => {
+      if (url.includes("/auth/v1/resend")) {
+        return { ok: false, status: 429, text: async () => JSON.stringify({ msg: "over_email_send_rate_limit" }) };
+      }
+      if (url.includes("/storage/v1/object/list/avatars")) {
+        return { ok: true, status: 200, text: async () => "[]" };
+      }
+      if (url.includes("/rest/v1/profiles")) {
+        return { ok: true, status: 200, text: async () => "[]" };
+      }
+      if (url.includes("/functions/v1/delete-account")) {
+        return { ok: false, status: 500, text: async () => JSON.stringify({ message: "Edge function error" }) };
+      }
+      return { ok: false, status: 503, text: async () => JSON.stringify({ message: "Service Unavailable" }) };
+    },
+    now: () => nowMs
+  });
+  await client.restoreSession();
+
+  // Supabase 503 Service Unavailable propagates status cleanly
+  await assert.rejects(
+    () => client.fetchSavedPrompts("u-avail"),
+    (err) => err.status === 503 && /Service Unavailable/i.test(err.message)
+  );
+
+  // Email rate-limit (429) surfaces retryable user-facing message
+  await assert.rejects(
+    () => client.resendConfirmation("avail@example.com"),
+    (err) => err.status === 429 && err.retryable === true && /rate limit/i.test(err.message)
+  );
+
+  // Failed deleteAccount Edge Function must NOT clear the active session
+  await assert.rejects(
+    () => client.deleteAccount(),
+    (err) => err.status === 500 && /Edge function error/i.test(err.message)
+  );
+  assert.ok(client.getSession());
+  assert.ok(sessStore.getItem(identity.SESSION_KEY));
+  client.destroy();
+
+  // Cloud row mappers must unwrap snapshot_json written by identityClient
+  const mappedVer = mapCloudVersionToLocal({
+    id: "cloud-v1",
+    name: "Saved v1",
+    created_at: "2026-12-26T00:00:00.000Z",
+    snapshot_json: {
+      systemA: "Sys A",
+      developerA: "Dev A",
+      promptA: "Prompt A",
+      systemB: "Sys B",
+      developerB: "Dev B",
+      promptB: "Prompt B",
+      varsInput: '{"k":"v"}'
+    }
+  });
+  assert.equal(mappedVer.id, "cloud-v1");
+  assert.equal(mappedVer.name, "Saved v1");
+  assert.equal(mappedVer.systemA, "Sys A");
+  assert.equal(mappedVer.promptB, "Prompt B");
+  assert.equal(mappedVer.varsInput, '{"k":"v"}');
+
+  const mappedRun = mapCloudRunToLocal({
+    id: "cloud-r1",
+    method: "Static Structure & Readability Heuristic (Non-LLM)",
+    created_at: "2026-12-26T01:00:00.000Z",
+    snapshot_json: {
+      scoreA: 82,
+      scoreB: 64,
+      tokensA: 15,
+      tokensB: 11,
+      winner: "Variant A",
+      vars: { product: "OS" },
+      renderedA: "RA",
+      renderedB: "RB"
+    }
+  });
+  assert.equal(mappedRun.id, "cloud-r1");
+  assert.equal(mappedRun.scoreA, 82);
+  assert.equal(mappedRun.scoreB, 64);
+  assert.equal(mappedRun.winner, "Variant A");
+  assert.deepEqual(mappedRun.vars, { product: "OS" });
+
+  // Verify Phase 4 runtime fixes in app.js (export arg order & confirmDestructiveAction)
+  const appSrc = fs.readFileSync(path.join(root, "app.js"), "utf8");
+  assert.match(appSrc, /downloadFile\(JSON\.stringify\(payload,\s*null,\s*2\),\s*"promptbench-account-export\.json",\s*"application\/json"\)/);
+  assert.doesNotMatch(appSrc, /!\s*confirmFn\s*\(/);
+  assert.match(appSrc, /confirmDestructiveAction\("Permanently delete your account/);
+});
