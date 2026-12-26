@@ -893,3 +893,72 @@ test("cloud sync and consent-based migration preserve localStorage on failure an
   assert.equal(storage.getItem("promptbench_history_v1"), null);
   client.destroy();
 });
+
+test("Phase 3 identity hardening: resendConfirmation 429, updatePassword/updateEmail, deleteAvatar retry, deleteAccount, and UI controls", async () => {
+  const { createIdentityClient } = require("../identityClient.js");
+  const mem = () => {
+    const m = new Map();
+    return { getItem: (k) => m.get(k) ?? null, setItem: (k, v) => m.set(k, String(v)), removeItem: (k) => m.delete(k) };
+  };
+  const ss = mem();
+  ss.setItem("nvm_identity_session_v1", JSON.stringify({
+    access_token: "tok-pb",
+    refresh_token: "ref-pb",
+    expires_at: Math.floor(Date.now() / 1000) + 3600,
+    user: { id: "u-pb3", email: "pb3@example.com" }
+  }));
+
+  let delCalls = 0;
+  let edgeCalled = false;
+  const client = createIdentityClient({
+    supabaseUrl: "https://example.supabase.co",
+    supabaseAnonKey: "anon-key",
+    sessionStorage: ss,
+    localStorage: mem(),
+    fetch: async (url, init) => {
+      if (url.includes("/auth/v1/resend")) {
+        return { ok: false, status: 429, text: async () => JSON.stringify({ msg: "rate limit" }) };
+      }
+      if (url.includes("/auth/v1/user") && init.method === "PUT") {
+        return { ok: true, status: 200, text: async () => JSON.stringify({ id: "u-pb3", email: "updated@example.com" }) };
+      }
+      if (url.includes("/storage/v1/object/list/avatars")) {
+        return { ok: true, status: 200, text: async () => JSON.stringify([{ name: "avatar.png" }]) };
+      }
+      if (url.includes("/storage/v1/object/avatars/") && init.method === "DELETE") {
+        delCalls += 1;
+        if (delCalls === 1) return { ok: false, status: 500, text: async () => JSON.stringify({ message: "storage 500" }) };
+        return { ok: true, status: 200, text: async () => "{}" };
+      }
+      if (url.includes("/rest/v1/profiles") && init.method === "PATCH") {
+        return { ok: true, status: 200, text: async () => "[]" };
+      }
+      if (url.includes("/functions/v1/delete-account")) {
+        edgeCalled = true;
+        return { ok: true, status: 200, text: async () => JSON.stringify({ ok: true, deletedUserId: "u-pb3" }) };
+      }
+      return { ok: true, status: 200, text: async () => "{}" };
+    }
+  });
+  await client.restoreSession();
+
+  await assert.rejects(() => client.resendConfirmation("pb3@example.com"), (e) => e.status === 429 && e.retryable === true);
+  await client.updatePassword("NewStrongPass123!");
+  const emailRes = await client.updateEmail("updated@example.com");
+  assert.equal(emailRes.email, "updated@example.com");
+
+  await assert.rejects(() => client.deleteAvatar(), (e) => e.retryable === true && e.stage === "storage_cleanup");
+  const delRes = await client.deleteAccount();
+  assert.equal(delRes.ok, true);
+  assert.equal(edgeCalled, true);
+  assert.equal(client.getSession(), null);
+  client.destroy();
+
+  const html = fs.readFileSync(new URL("../index.html", import.meta.url), "utf8");
+  assert.match(html, /id="auth-resend-btn"/);
+  assert.match(html, /id="profile-avatar-remove-btn"/);
+  assert.match(html, /id="account-update-password-btn"/);
+  assert.match(html, /id="account-update-email-btn"/);
+  assert.match(html, /id="account-export-btn"/);
+  assert.match(html, /id="account-delete-btn"/);
+});
