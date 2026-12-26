@@ -1249,6 +1249,14 @@ if (typeof document !== "undefined") {
 
     const logoutLocalBtn = document.getElementById("logout-local-btn");
     const logoutGlobalBtn = document.getElementById("logout-global-btn");
+    const resendBtn = document.getElementById("auth-resend-btn");
+    const avatarRemoveBtn = document.getElementById("profile-avatar-remove-btn");
+    const newPasswordInput = document.getElementById("account-new-password");
+    const updatePasswordBtn = document.getElementById("account-update-password-btn");
+    const newEmailInput = document.getElementById("account-new-email");
+    const updateEmailBtn = document.getElementById("account-update-email-btn");
+    const exportDataBtn = document.getElementById("account-export-btn");
+    const deleteAccountBtn = document.getElementById("account-delete-btn");
 
     let lastFocusedEl = null;
 
@@ -1375,7 +1383,10 @@ if (typeof document !== "undefined") {
               avatarImg.src = signed;
               avatarImg.classList.remove("hidden");
               if (avatarFallback) avatarFallback.classList.add("hidden");
+              if (avatarRemoveBtn) avatarRemoveBtn.classList.remove("hidden");
             }
+          } else if (avatarRemoveBtn) {
+            avatarRemoveBtn.classList.add("hidden");
           }
         }
       } catch {
@@ -1449,6 +1460,7 @@ if (typeof document !== "undefined") {
           });
           if (res.confirmationRequired) {
             setAccountStatus("Account created! Check your email to confirm your address before signing in.", "info");
+            if (resendBtn) resendBtn.classList.remove("hidden");
           } else {
             setAccountStatus("Account created and signed in.", "info");
             await renderAccountState();
@@ -1483,6 +1495,7 @@ if (typeof document !== "undefined") {
             avatarImg.src = res.signedUrl;
             avatarImg.classList.remove("hidden");
             if (avatarFallback) avatarFallback.classList.add("hidden");
+            if (avatarRemoveBtn) avatarRemoveBtn.classList.remove("hidden");
           }
           setAccountStatus("Avatar updated.", "info");
         } catch (err) {
@@ -1555,6 +1568,91 @@ if (typeof document !== "undefined") {
         await identityClient.signOut("global");
         setAccountStatus("Signed out across all devices.", "info");
         await renderAccountState();
+      });
+    }
+    if (resendBtn) {
+      resendBtn.addEventListener("click", async () => {
+        const email = document.getElementById("auth-register-email").value.trim();
+        if (!email) { setAccountStatus("Enter your email address first.", "warn"); return; }
+        setAccountStatus("Resending confirmation email...", "info");
+        try {
+          await identityClient.resendConfirmation(email);
+          setAccountStatus("Confirmation email resent.", "info");
+        } catch (err) {
+          setAccountStatus(err.message || "Could not resend confirmation.", "warn");
+        }
+      });
+    }
+    if (avatarRemoveBtn) {
+      avatarRemoveBtn.addEventListener("click", async () => {
+        setAccountStatus("Removing avatar...", "info");
+        try {
+          await identityClient.deleteAvatar();
+          if (avatarImg) { avatarImg.src = ""; avatarImg.classList.add("hidden"); }
+          if (avatarFallback) avatarFallback.classList.remove("hidden");
+          avatarRemoveBtn.classList.add("hidden");
+          setAccountStatus("Avatar removed.", "info");
+        } catch (err) {
+          setAccountStatus(err.message || "Avatar removal failed.", "warn");
+        }
+      });
+    }
+    if (updatePasswordBtn) {
+      updatePasswordBtn.addEventListener("click", async () => {
+        const pwd = newPasswordInput ? newPasswordInput.value : "";
+        if (!pwd || pwd.length < 6) { setAccountStatus("Password must be at least 6 characters.", "warn"); return; }
+        setAccountStatus("Updating password...", "info");
+        try {
+          await identityClient.updatePassword(pwd);
+          if (newPasswordInput) newPasswordInput.value = "";
+          setAccountStatus("Password updated.", "info");
+        } catch (err) {
+          setAccountStatus(err.message || "Password update failed.", "warn");
+        }
+      });
+    }
+    if (updateEmailBtn) {
+      updateEmailBtn.addEventListener("click", async () => {
+        const em = newEmailInput ? newEmailInput.value.trim() : "";
+        if (!em || !em.includes("@")) { setAccountStatus("Enter a valid email address.", "warn"); return; }
+        setAccountStatus("Updating email...", "info");
+        try {
+          await identityClient.updateEmail(em);
+          if (newEmailInput) newEmailInput.value = "";
+          setAccountStatus("Email change requested. Confirm via your new inbox.", "info");
+        } catch (err) {
+          setAccountStatus(err.message || "Email update failed.", "warn");
+        }
+      });
+    }
+    if (exportDataBtn) {
+      exportDataBtn.addEventListener("click", async () => {
+        const user = identityClient.getUser();
+        const payload = {
+          exportedAt: new Date().toISOString(),
+          product: "prompt-bench",
+          user: user ? { id: user.id, email: user.email } : null,
+          profile: await identityClient.getProfile().catch(() => null),
+          versions: loadVersions(),
+          history: loadHistory()
+        };
+        downloadFile("promptbench-account-export.json", JSON.stringify(payload, null, 2), "application/json");
+        setAccountStatus("Account data exported as JSON.", "info");
+      });
+    }
+    if (deleteAccountBtn) {
+      deleteAccountBtn.addEventListener("click", async () => {
+        if (!confirmFn("Permanently delete your account, profile, avatar, and all cloud data across all three NVM products? Local browser data is unaffected, and external backups may retain deleted records until rotated.")) {
+          return;
+        }
+        setAccountStatus("Deleting account...", "info");
+        try {
+          await identityClient.deleteAccount();
+          setAccountStatus("Account permanently deleted.", "info");
+          await renderAccountState();
+        } catch (err) {
+          setAccountStatus(err.message || "Account deletion failed. You can retry.", "warn");
+        }
       });
     }
 

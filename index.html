@@ -170,6 +170,7 @@
             <span>Keep me signed in on this device</span>
           </label>
           <button id="auth-register-submit" class="btn-primary" type="submit">Create Account</button>
+          <button id="auth-resend-btn" class="btn-ghost btn-sm hidden" type="button">Resend Confirmation Email</button>
         </form>
 
         <form id="auth-reset-form" class="message-stack modal-form hidden">
@@ -186,6 +187,7 @@
           <div class="message-stack">
             <label class="field-label" for="profile-avatar-input">Avatar (PNG, JPEG, WebP &le; 2 MiB)</label>
             <input id="profile-avatar-input" type="file" accept="image/png,image/jpeg,image/webp" />
+            <button id="profile-avatar-remove-btn" class="btn-ghost btn-sm hidden" type="button">Remove Avatar</button>
           </div>
         </div>
 
@@ -198,6 +200,19 @@
           <textarea id="profile-bio" rows="2" placeholder="Prompt engineer &amp; researcher"></textarea>
           <button id="profile-save-btn" class="btn-primary" type="submit">Save Profile</button>
         </form>
+
+        <div class="message-stack modal-form">
+          <label class="field-label" for="account-new-password">New Password (optional)</label>
+          <div class="top-actions">
+            <input id="account-new-password" type="password" autocomplete="new-password" minlength="6" placeholder="At least 6 characters" />
+            <button id="account-update-password-btn" class="btn-ghost btn-sm" type="button">Update Password</button>
+          </div>
+          <label class="field-label" for="account-new-email">New Email (optional)</label>
+          <div class="top-actions">
+            <input id="account-new-email" type="email" autocomplete="email" placeholder="new-email@example.com" />
+            <button id="account-update-email-btn" class="btn-ghost btn-sm" type="button">Update Email</button>
+          </div>
+        </div>
 
         <div id="migration-section" class="migration-box hidden">
           <h3>Local-to-Cloud Migration</h3>
@@ -213,8 +228,10 @@
         </div>
 
         <div class="modal-footer-actions">
+          <button id="account-export-btn" class="btn-ghost btn-sm" type="button">Export My Data (JSON)</button>
           <button id="logout-local-btn" class="btn-ghost btn-sm" type="button">Sign Out (This Device)</button>
           <button id="logout-global-btn" class="btn-ghost btn-sm btn-danger" type="button">Sign Out All Devices</button>
+          <button id="account-delete-btn" class="btn-ghost btn-sm btn-danger" type="button">Delete Account</button>
         </div>
       </div>
     </div>

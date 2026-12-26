@@ -627,6 +627,26 @@
       }
     }
 
+    async function updatePassword(newPassword) {
+      const data = await request("/auth/v1/user", {
+        method: "PUT",
+        body: { password: String(newPassword || "") }
+      });
+      if (currentSession && data) {
+        saveSession({ ...currentSession, user: data }, persistPreference);
+      }
+      return data;
+    }
+
+    async function updateEmail(newEmail, { emailRedirectTo = "" } = {}) {
+      const body = { email: String(newEmail || "").trim() };
+      if (emailRedirectTo) body.email_redirect_to = emailRedirectTo;
+      return request("/auth/v1/user", {
+        method: "PUT",
+        body
+      });
+    }
+
     async function signOut(scope = "local") {
       const validScope = scope === "global" ? "global" : "local";
       const token = currentSession ? currentSession.access_token : null;
@@ -915,6 +935,8 @@
       signInWithPassword,
       resetPasswordForEmail,
       resendConfirmation,
+      updatePassword,
+      updateEmail,
       signOut,
       getProfile,
       upsertProfile,
