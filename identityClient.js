@@ -606,6 +606,27 @@
       });
     }
 
+    async function resendConfirmation(email, { emailRedirectTo = "" } = {}) {
+      const body = { type: "signup", email: String(email || "").trim() };
+      if (emailRedirectTo) body.options = { email_redirect_to: emailRedirectTo };
+      try {
+        await request("/auth/v1/resend", {
+          method: "POST",
+          auth: false,
+          body
+        });
+        return { ok: true };
+      } catch (err) {
+        if (err && err.status === 429) {
+          const rateErr = new Error("Email rate limit exceeded. Please wait before requesting another confirmation email.");
+          rateErr.status = 429;
+          rateErr.retryable = true;
+          throw rateErr;
+        }
+        throw err;
+      }
+    }
+
     async function signOut(scope = "local") {
       const validScope = scope === "global" ? "global" : "local";
       const token = currentSession ? currentSession.access_token : null;
@@ -723,6 +744,55 @@
       if (!signedPath) return null;
       if (/^https?:\/\//i.test(signedPath)) return signedPath;
       return `${resolved.supabaseUrl}/storage/v1${signedPath.startsWith("/") ? "" : "/"}${signedPath}`;
+    }
+
+    async function deleteAvatar(objectPath = "") {
+      const uid = requireUserId();
+      const targets = [];
+      if (objectPath) {
+        targets.push(String(objectPath).replace(/^\/+/, "").replace(/^avatars\//, ""));
+      } else {
+        const listed = await request("/storage/v1/object/list/avatars", {
+          method: "POST",
+          body: { prefix: `${uid}/`, limit: 100, offset: 0 }
+        });
+        if (Array.isArray(listed)) {
+          for (const item of listed) {
+            if (item && item.name) targets.push(`${uid}/${item.name}`);
+          }
+        }
+      }
+
+      for (const relPath of targets) {
+        try {
+          await request(`/storage/v1/object/avatars/${relPath}`, { method: "DELETE" });
+        } catch (err) {
+          if (!err || err.status !== 404) {
+            const cleanupErr = new Error(`Avatar storage cleanup failed (${(err && err.message) || "unknown error"}). Retryable.`);
+            cleanupErr.retryable = true;
+            cleanupErr.stage = "storage_cleanup";
+            throw cleanupErr;
+          }
+        }
+      }
+
+      await request(`/rest/v1/profiles?id=eq.${encodeURIComponent(uid)}`, {
+        method: "PATCH",
+        body: { avatar_path: null, updated_at: new Date(nowFn()).toISOString() }
+      });
+      return { ok: true, deletedPaths: targets };
+    }
+
+    async function deleteAccount() {
+      const uid = requireUserId();
+      await deleteAvatar();
+      await request("/functions/v1/delete-account", {
+        method: "POST",
+        body: { confirm: true }
+      });
+      saveSession(null, false);
+      notify("SIGNED_OUT", null);
+      return { ok: true, deletedUserId: uid };
     }
 
     async function fetchSavedPrompts(uid = requireUserId()) {
@@ -844,6 +914,7 @@
       signUp,
       signInWithPassword,
       resetPasswordForEmail,
+      resendConfirmation,
       signOut,
       getProfile,
       upsertProfile,
@@ -851,6 +922,8 @@
       upsertPreferences,
       uploadAvatar,
       getAvatarSignedUrl,
+      deleteAvatar,
+      deleteAccount,
       fetchSavedPrompts,
       upsertSavedPrompt,
       fetchHeuristicRuns,
