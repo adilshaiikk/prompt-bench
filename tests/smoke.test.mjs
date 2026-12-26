@@ -32,8 +32,13 @@ const {
   createVersionSnapshot,
   loadVersions,
   saveVersions,
-  restoreVersion
+  restoreVersion,
+  mapCloudVersionToLocal,
+  mapCloudRunToLocal,
+  getLocalMigrationPreview,
+  runConsentMigration
 } = require(path.join(root, "app.js"));
+const identity = require(path.join(root, "identityClient.js"));
 
 test("index.html has Export for PromptBench Lite button and structured message controls", () => {
   const html = fs.readFileSync(path.join(root, "index.html"), "utf8");
@@ -637,4 +642,254 @@ test("styles.css uses white-space: pre-wrap for multiline rendered prompts and R
   assert.match(readme, /Variable Quick-Fill/);
   assert.match(readme, /Run Heuristic Check/);
   assert.match(readme, /https:\/\/promptbench-lite\.amplify\.app\//);
+});
+
+function createMockStorage() {
+  const map = new Map();
+  return {
+    getItem: (k) => (map.has(k) ? map.get(k) : null),
+    setItem: (k, v) => map.set(k, String(v)),
+    removeItem: (k) => map.delete(k),
+    _map: map
+  };
+}
+
+test("index.html includes strict CSP meta, Account button, accessible modal, and identityClient.js", () => {
+  const html = fs.readFileSync(path.join(root, "index.html"), "utf8");
+  assert.match(html, /http-equiv="Content-Security-Policy"/);
+  assert.match(html, /script-src 'self'/);
+  assert.match(html, /connect-src 'self' https:\/\/\*\.supabase\.co/);
+  assert.match(html, /img-src 'self' data: blob: https:\/\/\*\.supabase\.co/);
+  assert.match(html, /id="account-btn"/);
+  assert.match(html, /id="account-modal"[^>]*role="dialog"[^>]*aria-modal="true"/);
+  assert.match(html, /<script src="identityClient\.js"><\/script>/);
+});
+
+test("identityClient resolves config from window or meta tags and falls back to local-only mode", () => {
+  const unconfigured = identity.resolveIdentityConfig({}, null);
+  assert.equal(unconfigured.configured, false);
+
+  const fromWin = identity.resolveIdentityConfig({
+    __NVM_IDENTITY_CONFIG__: { supabaseUrl: "https://abc.supabase.co/", supabaseAnonKey: "anon-key-1" }
+  }, null);
+  assert.equal(fromWin.configured, true);
+  assert.equal(fromWin.supabaseUrl, "https://abc.supabase.co");
+  assert.equal(fromWin.supabaseAnonKey, "anon-key-1");
+
+  const fromMeta = identity.resolveIdentityConfig({}, {
+    querySelector: (sel) => {
+      if (sel.includes("nvm-supabase-url")) return { getAttribute: () => "https://meta.supabase.co" };
+      if (sel.includes("nvm-supabase-anon-key")) return { getAttribute: () => "anon-key-2" };
+      return null;
+    }
+  });
+  assert.equal(fromMeta.configured, true);
+  assert.equal(fromMeta.supabaseUrl, "https://meta.supabase.co");
+  assert.equal(fromMeta.supabaseAnonKey, "anon-key-2");
+});
+
+test("identityClient PKCE S256, ?code= exchange, sessionStorage default vs localStorage opt-in, refresh, and signOut", async () => {
+  const sessStore = createMockStorage();
+  const localStore = createMockStorage();
+  const calls = [];
+  let replacedUrl = null;
+  let nowMs = 1_700_000_000_000;
+
+  const mockFetch = async (url, opts = {}) => {
+    calls.push({ url, opts });
+    if (url.includes("/auth/v1/token?grant_type=pkce")) {
+      return {
+        ok: true,
+        status: 200,
+        text: async () => JSON.stringify({
+          access_token: "tok-pkce-1",
+          refresh_token: "ref-1",
+          expires_in: 3600,
+          user: { id: "user-1", email: "ada@example.com" }
+        })
+      };
+    }
+    if (url.includes("/auth/v1/token?grant_type=refresh_token")) {
+      return {
+        ok: true,
+        status: 200,
+        text: async () => JSON.stringify({
+          access_token: "tok-refreshed-2",
+          refresh_token: "ref-2",
+          expires_in: 3600,
+          user: { id: "user-1", email: "ada@example.com" }
+        })
+      };
+    }
+    if (url.includes("/auth/v1/logout")) {
+      return { ok: true, status: 204, text: async () => "" };
+    }
+    return { ok: false, status: 404, text: async () => "{}" };
+  };
+
+  const client = identity.createIdentityClient({
+    supabaseUrl: "https://test.supabase.co",
+    supabaseAnonKey: "anon-test",
+    fetch: mockFetch,
+    sessionStorage: sessStore,
+    localStorage: localStore,
+    history: { replaceState: (_s, _t, u) => { replacedUrl = u; } },
+    now: () => nowMs
+  });
+
+  // 1. PKCE S256 URL generation (default persist = false)
+  const auth = await client.buildOAuthAuthorizeUrl({ provider: "github", redirectTo: "https://app.local/", persist: false });
+  assert.match(auth.url, /code_challenge_method=S256/);
+  assert.match(auth.url, /code_challenge=[A-Za-z0-9_-]+/);
+
+  // 2. ?code= callback exchange strips code from URL and stores in sessionStorage by default
+  const session = await client.handleAuthCallback("https://app.local/?code=authcode123&state=xyz");
+  assert.equal(session.access_token, "tok-pkce-1");
+  assert.equal(replacedUrl, "/");
+  assert.ok(sessStore.getItem(identity.SESSION_KEY));
+  assert.equal(localStore.getItem(identity.SESSION_KEY), null);
+
+  // 3. Expired-session recovery via refresh token
+  nowMs += 3590 * 1000;
+  const nextTok = await client.getAccessToken();
+  assert.equal(nextTok, "tok-refreshed-2");
+
+  // 4. Global signOut clears both storages and calls scope=global
+  await client.signOut("global");
+  assert.equal(sessStore.getItem(identity.SESSION_KEY), null);
+  assert.equal(localStore.getItem(identity.SESSION_KEY), null);
+  assert.ok(calls.some((c) => c.url.includes("/auth/v1/logout?scope=global")));
+
+  // 5. Explicit persist = true stores in localStorage and restores cleanly
+  const client2 = identity.createIdentityClient({
+    supabaseUrl: "https://test.supabase.co",
+    supabaseAnonKey: "anon-test",
+    fetch: async () => ({
+      ok: true,
+      status: 200,
+      text: async () => JSON.stringify({
+        access_token: "tok-persist",
+        refresh_token: "ref-persist",
+        expires_in: 3600,
+        user: { id: "user-2", email: "grace@example.com" }
+      })
+    }),
+    sessionStorage: sessStore,
+    localStorage: localStore,
+    now: () => nowMs
+  });
+  await client2.signInWithPassword({ email: "grace@example.com", password: "pw", persist: true });
+  assert.ok(localStore.getItem(identity.SESSION_KEY));
+  assert.equal(sessStore.getItem(identity.SESSION_KEY), null);
+
+  const restored = await client2.restoreSession();
+  assert.equal(restored.access_token, "tok-persist");
+  client.destroy();
+  client2.destroy();
+});
+
+test("validateAvatarBytes enforces magic-byte validation for PNG/JPEG/WebP and rejects SVG/fake MIME/oversize", () => {
+  const pngBytes = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0x00, 0x00]);
+  const jpgBytes = new Uint8Array([0xff, 0xd8, 0xff, 0xe0, 0x00, 0x10]);
+  const webpBytes = new Uint8Array([0x52, 0x49, 0x46, 0x46, 0x00, 0x00, 0x00, 0x00, 0x57, 0x45, 0x42, 0x50]);
+  const svgBytes = new TextEncoder().encode('<svg xmlns="http://www.w3.org/2000/svg"><script>alert(1)</script></svg>');
+
+  assert.deepEqual(identity.validateAvatarBytes(pngBytes, "image/png"), {
+    valid: true, error: null, mime: "image/png", ext: "png"
+  });
+  assert.deepEqual(identity.validateAvatarBytes(jpgBytes, "image/jpeg"), {
+    valid: true, error: null, mime: "image/jpeg", ext: "jpg"
+  });
+  assert.deepEqual(identity.validateAvatarBytes(webpBytes, "image/webp"), {
+    valid: true, error: null, mime: "image/webp", ext: "webp"
+  });
+
+  // Reject SVG even if disguised as image/png
+  assert.equal(identity.validateAvatarBytes(svgBytes, "image/svg+xml").valid, false);
+  assert.equal(identity.validateAvatarBytes(svgBytes, "image/png").valid, false);
+
+  // Reject mismatched MIME
+  assert.equal(identity.validateAvatarBytes(pngBytes, "image/jpeg").valid, false);
+
+  // Reject empty and > 2 MiB
+  assert.equal(identity.validateAvatarBytes(new Uint8Array(0), "image/png").valid, false);
+  const tooBig = new Uint8Array(identity.MAX_AVATAR_BYTES + 1);
+  tooBig.set(pngBytes, 0);
+  assert.equal(identity.validateAvatarBytes(tooBig, "image/png").valid, false);
+});
+
+test("cloud sync and consent-based migration preserve localStorage on failure and verify before completion", async () => {
+  const storage = createMockStorage();
+  storage.setItem("promptbench_versions_v1", JSON.stringify([
+    { id: "v1", name: "v1", timestamp: "2026-12-25T00:00:00Z", promptA: "A", promptB: "B", varsInput: "{}" }
+  ]));
+  storage.setItem("promptbench_history_v1", JSON.stringify([
+    { id: "r1", timestamp: "2026-12-25T00:00:00Z", winner: "Variant A", scoreA: 80, scoreB: 60, tokensA: 10, tokensB: 8, vars: {} }
+  ]));
+
+  const preview = getLocalMigrationPreview(storage);
+  assert.equal(preview.versionCount, 1);
+  assert.equal(preview.historyCount, 1);
+
+  // 1. Must reject without explicit consent
+  await assert.rejects(
+    () => runConsentMigration({ client: { migrateLocalBatch: async () => ({ verified: true }) }, consentGiven: false, storage }),
+    /consent is required/i
+  );
+
+  // 2. Rollback/preservation when cloud RPC or verification fails
+  let failMode = true;
+  const sessStore = createMockStorage();
+  const localStore = createMockStorage();
+  const client = identity.createIdentityClient({
+    supabaseUrl: "https://test.supabase.co",
+    supabaseAnonKey: "anon-test",
+    sessionStorage: sessStore,
+    localStorage: localStore,
+    fetch: async (url) => {
+      if (url.includes("/auth/v1/token")) {
+        return {
+          ok: true,
+          status: 200,
+          text: async () => JSON.stringify({
+            access_token: "tok-sync",
+            refresh_token: "ref-sync",
+            expires_in: 3600,
+            user: { id: "user-sync", email: "sync@example.com" }
+          })
+        };
+      }
+      if (url.includes("/rest/v1/rpc/migrate_local_batch")) {
+        if (failMode) return { ok: false, status: 500, text: async () => JSON.stringify({ message: "DB error" }) };
+        return { ok: true, status: 200, text: async () => JSON.stringify({ ok: true }) };
+      }
+      if (url.includes("/rest/v1/pb_saved_prompts")) {
+        return { ok: true, status: 200, text: async () => JSON.stringify([{ id: "v1", name: "v1" }]) };
+      }
+      if (url.includes("/rest/v1/pb_heuristic_runs")) {
+        return { ok: true, status: 200, text: async () => JSON.stringify([{ id: "r1", winner: "Variant A" }]) };
+      }
+      return { ok: true, status: 200, text: async () => "[]" };
+    }
+  });
+
+  await client.signInWithPassword({ email: "sync@example.com", password: "pw" });
+
+  await assert.rejects(
+    () => runConsentMigration({ client, consentGiven: true, storage, clearLocalAfterVerify: true }),
+    /DB error/
+  );
+  // localStorage MUST still be intact after failed migration!
+  assert.ok(storage.getItem("promptbench_versions_v1"));
+  assert.ok(storage.getItem("promptbench_history_v1"));
+
+  // 3. Retry succeeds and verifies cloud persistence
+  failMode = false;
+  const migrated = await runConsentMigration({ client, consentGiven: true, storage, clearLocalAfterVerify: true });
+  assert.equal(migrated.verified, true);
+  assert.equal(migrated.migratedVersions, 1);
+  assert.equal(migrated.migratedHistory, 1);
+  assert.equal(storage.getItem("promptbench_versions_v1"), null);
+  assert.equal(storage.getItem("promptbench_history_v1"), null);
+  client.destroy();
 });

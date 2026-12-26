@@ -3,6 +3,7 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; connect-src 'self' https://*.supabase.co; img-src 'self' data: blob: https://*.supabase.co; object-src 'none'; base-uri 'self';" />
   <title>PromptBench — Prompt Engineering &amp; Heuristic Studio</title>
   <link rel="stylesheet" href="styles.css" />
 </head>
@@ -19,6 +20,7 @@
       <button id="export-lite-btn" class="btn-ghost">Export for PromptBench Lite</button>
       <button id="export-md-btn" class="btn-ghost" disabled title="Run a heuristic check first">Export Markdown</button>
       <button id="run-bench-btn" class="btn-primary">Run Heuristic Check</button>
+      <button id="account-btn" class="btn-ghost" type="button" aria-haspopup="dialog" aria-controls="account-modal">Sign In</button>
     </div>
   </header>
 
@@ -124,6 +126,101 @@
     </section>
   </main>
 
+  <div id="account-modal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="account-modal-title">
+    <div class="modal-panel card">
+      <div class="card-header">
+        <h2 id="account-modal-title" class="modal-title">Account &amp; Cloud Sync</h2>
+        <button id="account-modal-close" class="btn-ghost btn-sm" type="button" aria-label="Close account modal">Close</button>
+      </div>
+
+      <div id="account-status" class="export-feedback hidden" role="status" aria-live="polite"></div>
+
+      <div id="account-unconfigured-note" class="helper-note hidden">
+        <strong>Local-Only Mode:</strong> Cloud identity is not configured on this host. All prompts, versions, and heuristic checks continue to save locally in your browser.
+      </div>
+
+      <div id="account-auth-view">
+        <div class="auth-tabs" role="tablist" aria-label="Authentication options">
+          <button id="auth-tab-login" class="btn-ghost btn-sm auth-tab active" type="button" role="tab" aria-selected="true">Sign In</button>
+          <button id="auth-tab-register" class="btn-ghost btn-sm auth-tab" type="button" role="tab" aria-selected="false">Register</button>
+          <button id="auth-tab-reset" class="btn-ghost btn-sm auth-tab" type="button" role="tab" aria-selected="false">Reset Password</button>
+        </div>
+
+        <form id="auth-login-form" class="message-stack modal-form">
+          <label class="field-label" for="auth-login-email">Email</label>
+          <input id="auth-login-email" type="email" autocomplete="email" required placeholder="you@example.com" />
+          <label class="field-label" for="auth-login-password">Password</label>
+          <input id="auth-login-password" type="password" autocomplete="current-password" required placeholder="••••••••" />
+          <label class="checkbox-row" for="auth-login-persist">
+            <input id="auth-login-persist" type="checkbox" />
+            <span>Keep me signed in on this device</span>
+          </label>
+          <button id="auth-login-submit" class="btn-primary" type="submit">Sign In</button>
+        </form>
+
+        <form id="auth-register-form" class="message-stack modal-form hidden">
+          <label class="field-label" for="auth-register-name">Display Name</label>
+          <input id="auth-register-name" type="text" autocomplete="name" placeholder="Ada Lovelace" />
+          <label class="field-label" for="auth-register-email">Email</label>
+          <input id="auth-register-email" type="email" autocomplete="email" required placeholder="you@example.com" />
+          <label class="field-label" for="auth-register-password">Password</label>
+          <input id="auth-register-password" type="password" autocomplete="new-password" required minlength="8" placeholder="At least 8 characters" />
+          <label class="checkbox-row" for="auth-register-persist">
+            <input id="auth-register-persist" type="checkbox" />
+            <span>Keep me signed in on this device</span>
+          </label>
+          <button id="auth-register-submit" class="btn-primary" type="submit">Create Account</button>
+        </form>
+
+        <form id="auth-reset-form" class="message-stack modal-form hidden">
+          <label class="field-label" for="auth-reset-email">Account Email</label>
+          <input id="auth-reset-email" type="email" autocomplete="email" required placeholder="you@example.com" />
+          <button id="auth-reset-submit" class="btn-primary" type="submit">Send Password Reset Link</button>
+        </form>
+      </div>
+
+      <div id="account-profile-view" class="hidden">
+        <div class="profile-avatar-row">
+          <img id="profile-avatar-img" class="avatar-preview hidden" alt="User avatar" />
+          <div id="profile-avatar-fallback" class="avatar-fallback" aria-hidden="true">?</div>
+          <div class="message-stack">
+            <label class="field-label" for="profile-avatar-input">Avatar (PNG, JPEG, WebP &le; 2 MiB)</label>
+            <input id="profile-avatar-input" type="file" accept="image/png,image/jpeg,image/webp" />
+          </div>
+        </div>
+
+        <form id="profile-form" class="message-stack modal-form">
+          <label class="field-label" for="profile-username">Username</label>
+          <input id="profile-username" type="text" autocomplete="username" placeholder="ada_lovelace" />
+          <label class="field-label" for="profile-display-name">Display Name</label>
+          <input id="profile-display-name" type="text" autocomplete="name" placeholder="Ada Lovelace" />
+          <label class="field-label" for="profile-bio">Bio</label>
+          <textarea id="profile-bio" rows="2" placeholder="Prompt engineer &amp; researcher"></textarea>
+          <button id="profile-save-btn" class="btn-primary" type="submit">Save Profile</button>
+        </form>
+
+        <div id="migration-section" class="migration-box hidden">
+          <h3>Local-to-Cloud Migration</h3>
+          <p id="migration-preview" class="helper-note"></p>
+          <label class="checkbox-row" for="migration-consent-checkbox">
+            <input id="migration-consent-checkbox" type="checkbox" />
+            <span>I consent to upload my local versions and run history to my cloud account. Local data stays preserved until verified.</span>
+          </label>
+          <div class="top-actions">
+            <button id="migration-run-btn" class="btn-primary btn-sm" type="button" disabled>Migrate Local Data</button>
+            <button id="migration-retry-btn" class="btn-ghost btn-sm hidden" type="button">Retry Migration</button>
+          </div>
+        </div>
+
+        <div class="modal-footer-actions">
+          <button id="logout-local-btn" class="btn-ghost btn-sm" type="button">Sign Out (This Device)</button>
+          <button id="logout-global-btn" class="btn-ghost btn-sm btn-danger" type="button">Sign Out All Devices</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <script src="identityClient.js"></script>
   <script src="app.js"></script>
 </body>
 </html>
