@@ -182,10 +182,10 @@ Executed via `deleteAccount()` in [`identityClient.js`](../identityClient.js) an
 
 ## 12. Email Configuration (SMTP 429 + Gated Signup)
 
-- **Supabase Free Built-In SMTP:** Strictly rate-limited (**2–4 emails/hour**), intended for testing only — unsuitable for public sign-ups, confirmations, or password resets.
+- **Supabase Free Built-In SMTP:** Strictly rate-limited (**2 emails/hour, org members only**), intended for testing only — unsuitable for public sign-ups, confirmations, or password resets.
 - **Rate-Limit Handling:** `identityClient.resendConfirmation()` translates HTTP `429` into a retryable error message (`"Email rate limit exceeded. Please wait before requesting another confirmation email."`).
 - **Recommended `₹0/month` Options (before public registration):**
-  - Configure Custom SMTP (e.g., **Brevo Free**, up to 300 emails/day with verified sender and SPF/DKIM/DMARC records).
+  - Configure Custom SMTP (e.g., **Brevo Free**, up to 300 emails/day, or **Resend Free**, 3,000/month / 100/day — both **require an owned custom domain** with SPF/DKIM/DMARC; sending from `@gmail.com` fails DMARC alignment). Without a custom domain, **Gmail App Password SMTP** (500/day) is suitable only for closed-beta/invite-only testing.
   - Verify signup confirmation, resend, password recovery, and email-change flows end-to-end.
 - **Gated Signup Strategy:** Keep registration invite-only or communicate the hourly email cap until custom SMTP is verified on the production project.
 
@@ -230,7 +230,7 @@ node --test tests/*.test.mjs
 | :--- | :--- | :--- |
 | Button reads `Local Mode` | No `window.__NVM_IDENTITY_CONFIG__` or `<meta>` tags loaded | Confirm `config.js` loads before `identityClient.js` and defines both `supabaseUrl` and `supabaseAnonKey`. |
 | Config script blocked in console | Inline `<script>` blocked by `script-src 'self'` CSP | Load `config.js` as a same-origin file or use `<meta name="nvm-supabase-*">` tags. |
-| Confirmation/reset emails fail or return `429` | Built-in SMTP 2–4/hour limit hit | Wait before retrying; configure custom SMTP (e.g., Brevo Free) before public launch. |
+| Confirmation/reset emails fail or return `429` | Built-in SMTP 2/hour (org members only) limit hit | Wait before retrying; configure custom SMTP (Brevo/Resend Free with a custom domain) before public launch. |
 | OAuth callback fails (`Missing PKCE code_verifier`) | Callback opened in a different tab/origin or cleared `sessionStorage` | Restart sign-in in the same tab and origin; verify Redirect URL matches `https://adilshaiikk.github.io/prompt-bench/`. |
 | Avatar upload rejected | File > 2 MiB, SVG/HTML, or spoofed MIME | Upload a genuine PNG, JPEG, or WebP <= 2 MiB. |
 | Session drops on reload | Token expired without valid refresh token, or `persist` unchecked | Enable **Keep me signed in on this device** for persistence across browser restarts; otherwise sign in again. |
