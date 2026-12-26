@@ -879,6 +879,104 @@ function toMarkdownReport(report) {
   ].join("\n");
 }
 
+function mapCloudVersionToLocal(row) {
+  if (!row || typeof row !== "object") return null;
+  return {
+    id: row.id,
+    name: row.name || "Untitled Version",
+    timestamp: row.created_at || row.timestamp || new Date().toISOString(),
+    systemA: row.system_a ?? row.systemA ?? "",
+    developerA: row.developer_a ?? row.developerA ?? "",
+    promptA: row.prompt_a ?? row.promptA ?? "",
+    systemB: row.system_b ?? row.systemB ?? "",
+    developerB: row.developer_b ?? row.developerB ?? "",
+    promptB: row.prompt_b ?? row.promptB ?? "",
+    varsInput: row.vars_input ?? row.varsInput ?? "{}"
+  };
+}
+
+function mapCloudRunToLocal(row) {
+  if (!row || typeof row !== "object") return null;
+  return {
+    id: row.id,
+    method: row.method || HEURISTIC_LABEL,
+    timestamp: row.created_at || row.timestamp || new Date().toISOString(),
+    winner: row.winner || compareHeuristic(row.score_a ?? row.scoreA ?? 0, row.score_b ?? row.scoreB ?? 0),
+    scoreA: Number(row.score_a ?? row.scoreA ?? 0),
+    scoreB: Number(row.score_b ?? row.scoreB ?? 0),
+    tokensA: Number(row.tokens_a ?? row.tokensA ?? 0),
+    tokensB: Number(row.tokens_b ?? row.tokensB ?? 0),
+    vars: row.vars && typeof row.vars === "object" ? row.vars : {},
+    systemA: row.system_a ?? row.systemA ?? "",
+    developerA: row.developer_a ?? row.developerA ?? "",
+    promptA: row.prompt_a ?? row.promptA ?? "",
+    systemB: row.system_b ?? row.systemB ?? "",
+    developerB: row.developer_b ?? row.developerB ?? "",
+    promptB: row.prompt_b ?? row.promptB ?? "",
+    renderedA: row.rendered_a ?? row.renderedA ?? "",
+    renderedB: row.rendered_b ?? row.renderedB ?? "",
+    warnings: Array.isArray(row.warnings) ? row.warnings : []
+  };
+}
+
+function getLocalMigrationPreview(storage = typeof localStorage !== "undefined" ? localStorage : null) {
+  const versions = loadVersions(storage);
+  let history = [];
+  if (storage) {
+    try {
+      const raw = storage.getItem(HISTORY_KEY);
+      const parsed = raw ? JSON.parse(raw) : [];
+      history = Array.isArray(parsed)
+        ? parsed.filter((item) => item && typeof item === "object" && !Array.isArray(item))
+        : [];
+    } catch {
+      history = [];
+    }
+  }
+  return {
+    versions,
+    history,
+    versionCount: versions.length,
+    historyCount: history.length,
+    hasData: versions.length > 0 || history.length > 0
+  };
+}
+
+async function runConsentMigration({
+  client,
+  consentGiven = false,
+  storage = typeof localStorage !== "undefined" ? localStorage : null,
+  clearLocalAfterVerify = false
+} = {}) {
+  if (!consentGiven) {
+    throw new Error("Explicit user consent is required before migrating local data to the cloud.");
+  }
+  if (!client || typeof client.migrateLocalBatch !== "function") {
+    throw new Error("Identity client is unavailable.");
+  }
+  const preview = getLocalMigrationPreview(storage);
+  if (!preview.hasData) {
+    return { verified: true, migratedVersions: 0, migratedHistory: 0, skipped: true };
+  }
+
+  // Local storage is preserved untouched until migrateLocalBatch resolves with verified === true
+  const result = await client.migrateLocalBatch("prompt-bench", {
+    versions: preview.versions,
+    history: preview.history
+  });
+
+  if (!result || result.verified !== true) {
+    throw new Error("Cloud migration could not be verified; local data preserved.");
+  }
+
+  if (clearLocalAfterVerify && storage && typeof storage.removeItem === "function") {
+    storage.removeItem(VERSIONS_KEY);
+    storage.removeItem(HISTORY_KEY);
+  }
+
+  return result;
+}
+
 if (typeof document !== "undefined") {
   let lastReport = null;
 
@@ -1029,6 +1127,9 @@ if (typeof document !== "undefined") {
     const history = loadHistory();
     history.unshift(lastReport);
     saveHistory(history);
+    if (identityClient && identityClient.getUser()) {
+      identityClient.insertHeuristicRun(lastReport).catch(() => {});
+    }
     renderHistory((loaded) => {
       lastReport = loaded;
       baselineState = getEditorState();
@@ -1043,6 +1144,9 @@ if (typeof document !== "undefined") {
       return;
     }
     localStorage.removeItem(HISTORY_KEY);
+    if (identityClient && identityClient.getUser()) {
+      identityClient.clearHeuristicRuns().catch(() => {});
+    }
     resetStaleReport();
     renderHistory((loaded) => {
       lastReport = loaded;
@@ -1096,6 +1200,9 @@ if (typeof document !== "undefined") {
     const versions = loadVersions();
     versions.unshift(snapshot);
     saveVersions(versions);
+    if (identityClient && identityClient.getUser()) {
+      identityClient.upsertSavedPrompt(snapshot).catch(() => {});
+    }
     baselineState = getEditorState();
     nameInput.value = "";
     renderVersions(() => {
@@ -1104,6 +1211,369 @@ if (typeof document !== "undefined") {
       resetStaleReport();
     });
   });
+
+  const identityApi = typeof NVMIdentity !== "undefined" ? NVMIdentity : null;
+  const identityClient = identityApi ? identityApi.createIdentityClient() : null;
+
+  const initIdentityUI = () => {
+    const accountBtn = document.getElementById("account-btn");
+    const modalEl = document.getElementById("account-modal");
+    const closeBtn = document.getElementById("account-modal-close");
+    if (!accountBtn || !modalEl || !identityClient) return;
+
+    const statusEl = document.getElementById("account-status");
+    const unconfiguredNote = document.getElementById("account-unconfigured-note");
+    const authView = document.getElementById("account-auth-view");
+    const profileView = document.getElementById("account-profile-view");
+
+    const tabLogin = document.getElementById("auth-tab-login");
+    const tabRegister = document.getElementById("auth-tab-register");
+    const tabReset = document.getElementById("auth-tab-reset");
+    const loginForm = document.getElementById("auth-login-form");
+    const registerForm = document.getElementById("auth-register-form");
+    const resetForm = document.getElementById("auth-reset-form");
+
+    const avatarImg = document.getElementById("profile-avatar-img");
+    const avatarFallback = document.getElementById("profile-avatar-fallback");
+    const avatarInput = document.getElementById("profile-avatar-input");
+    const profileForm = document.getElementById("profile-form");
+    const usernameInput = document.getElementById("profile-username");
+    const displayNameInput = document.getElementById("profile-display-name");
+    const bioInput = document.getElementById("profile-bio");
+
+    const migrationSection = document.getElementById("migration-section");
+    const migrationPreviewEl = document.getElementById("migration-preview");
+    const migrationConsent = document.getElementById("migration-consent-checkbox");
+    const migrationRunBtn = document.getElementById("migration-run-btn");
+    const migrationRetryBtn = document.getElementById("migration-retry-btn");
+
+    const logoutLocalBtn = document.getElementById("logout-local-btn");
+    const logoutGlobalBtn = document.getElementById("logout-global-btn");
+
+    let lastFocusedEl = null;
+
+    const setAccountStatus = (msg, variant = "info") => {
+      if (!statusEl) return;
+      if (!msg) {
+        statusEl.textContent = "";
+        statusEl.classList.add("hidden");
+        statusEl.classList.remove("export-feedback--info");
+        return;
+      }
+      statusEl.textContent = msg;
+      statusEl.classList.remove("hidden");
+      if (variant === "info") {
+        statusEl.classList.add("export-feedback--info");
+      } else {
+        statusEl.classList.remove("export-feedback--info");
+      }
+    };
+
+    const switchAuthTab = (tab) => {
+      const tabs = [
+        { key: "login", btn: tabLogin, form: loginForm },
+        { key: "register", btn: tabRegister, form: registerForm },
+        { key: "reset", btn: tabReset, form: resetForm }
+      ];
+      for (const item of tabs) {
+        const active = item.key === tab;
+        if (item.btn) {
+          item.btn.classList.toggle("active", active);
+          item.btn.setAttribute("aria-selected", active ? "true" : "false");
+        }
+        if (item.form) {
+          item.form.classList.toggle("hidden", !active);
+        }
+      }
+      setAccountStatus("");
+    };
+
+    const refreshMigrationUI = () => {
+      if (!migrationSection) return;
+      const preview = getLocalMigrationPreview();
+      if (!identityClient.getUser() || !preview.hasData) {
+        migrationSection.classList.add("hidden");
+        return;
+      }
+      migrationSection.classList.remove("hidden");
+      if (migrationPreviewEl) {
+        migrationPreviewEl.textContent = `Found ${preview.versionCount} local version(s) and ${preview.historyCount} local heuristic run(s).`;
+      }
+      if (migrationRunBtn && migrationConsent) {
+        migrationRunBtn.disabled = !migrationConsent.checked;
+      }
+    };
+
+    const syncCloudDataToLocal = async () => {
+      if (!identityClient.getUser()) return;
+      try {
+        const [cloudVersions, cloudRuns] = await Promise.all([
+          identityClient.fetchSavedPrompts(),
+          identityClient.fetchHeuristicRuns()
+        ]);
+        if (Array.isArray(cloudVersions) && cloudVersions.length > 0) {
+          const mapped = cloudVersions.map(mapCloudVersionToLocal).filter(Boolean);
+          saveVersions(mapped);
+          renderVersions(() => {
+            baselineState = getEditorState();
+            showExportFeedback("");
+            resetStaleReport();
+          });
+        }
+        if (Array.isArray(cloudRuns) && cloudRuns.length > 0) {
+          const mappedRuns = cloudRuns.map(mapCloudRunToLocal).filter(Boolean);
+          saveHistory(mappedRuns);
+          renderHistory((loaded) => {
+            lastReport = loaded;
+            baselineState = getEditorState();
+            syncReportExportButtons();
+          });
+        }
+      } catch {
+        // Keep local data intact if cloud sync fails
+      }
+    };
+
+    const renderAccountState = async () => {
+      const configured = identityClient.isConfigured();
+      const user = identityClient.getUser();
+
+      if (unconfiguredNote) {
+        unconfiguredNote.classList.toggle("hidden", configured);
+      }
+      if (!configured) {
+        accountBtn.textContent = "Local Mode";
+        if (authView) authView.classList.add("hidden");
+        if (profileView) profileView.classList.add("hidden");
+        return;
+      }
+
+      if (!user) {
+        accountBtn.textContent = "Sign In";
+        if (authView) authView.classList.remove("hidden");
+        if (profileView) profileView.classList.add("hidden");
+        return;
+      }
+
+      if (authView) authView.classList.add("hidden");
+      if (profileView) profileView.classList.remove("hidden");
+      accountBtn.textContent = user.email ? user.email.split("@")[0] : "Account";
+      refreshMigrationUI();
+
+      try {
+        const profile = await identityClient.getProfile(user.id);
+        if (profile) {
+          if (usernameInput) usernameInput.value = profile.username || "";
+          if (displayNameInput) displayNameInput.value = profile.display_name || "";
+          if (bioInput) bioInput.value = profile.bio || "";
+          if (profile.display_name) accountBtn.textContent = profile.display_name;
+          const initials = (profile.display_name || user.email || "?").trim().charAt(0).toUpperCase() || "?";
+          if (avatarFallback) avatarFallback.textContent = initials;
+          if (profile.avatar_url && avatarImg) {
+            const signed = await identityClient.getAvatarSignedUrl(profile.avatar_url).catch(() => null);
+            if (signed) {
+              avatarImg.src = signed;
+              avatarImg.classList.remove("hidden");
+              if (avatarFallback) avatarFallback.classList.add("hidden");
+            }
+          }
+        }
+      } catch {
+        // Profile may not exist yet
+      }
+    };
+
+    const openModal = () => {
+      lastFocusedEl = document.activeElement;
+      modalEl.classList.remove("hidden");
+      refreshMigrationUI();
+      const firstInput = modalEl.querySelector("button:not(.hidden), input:not([disabled])");
+      if (firstInput && typeof firstInput.focus === "function") {
+        firstInput.focus();
+      }
+    };
+
+    const closeModal = () => {
+      modalEl.classList.add("hidden");
+      setAccountStatus("");
+      if (lastFocusedEl && typeof lastFocusedEl.focus === "function") {
+        lastFocusedEl.focus();
+      }
+    };
+
+    accountBtn.addEventListener("click", openModal);
+    if (closeBtn) closeBtn.addEventListener("click", closeModal);
+    modalEl.addEventListener("click", (e) => {
+      if (e.target === modalEl) closeModal();
+    });
+    document.addEventListener("keydown", (e) => {
+      if (e.key === "Escape" && !modalEl.classList.contains("hidden")) {
+        closeModal();
+      }
+    });
+
+    if (tabLogin) tabLogin.addEventListener("click", () => switchAuthTab("login"));
+    if (tabRegister) tabRegister.addEventListener("click", () => switchAuthTab("register"));
+    if (tabReset) tabReset.addEventListener("click", () => switchAuthTab("reset"));
+
+    if (loginForm) {
+      loginForm.addEventListener("submit", async (e) => {
+        e.preventDefault();
+        setAccountStatus("Signing in...", "info");
+        try {
+          await identityClient.signInWithPassword({
+            email: document.getElementById("auth-login-email").value,
+            password: document.getElementById("auth-login-password").value,
+            persist: Boolean(document.getElementById("auth-login-persist").checked)
+          });
+          setAccountStatus("Signed in.", "info");
+          await renderAccountState();
+          await syncCloudDataToLocal();
+        } catch (err) {
+          setAccountStatus(err.message || "Sign-in failed.", "warn");
+        }
+      });
+    }
+
+    if (registerForm) {
+      registerForm.addEventListener("submit", async (e) => {
+        e.preventDefault();
+        setAccountStatus("Creating account...", "info");
+        try {
+          const displayName = document.getElementById("auth-register-name").value.trim();
+          const res = await identityClient.signUp({
+            email: document.getElementById("auth-register-email").value,
+            password: document.getElementById("auth-register-password").value,
+            metadata: displayName ? { display_name: displayName } : {},
+            persist: Boolean(document.getElementById("auth-register-persist").checked)
+          });
+          if (res.confirmationRequired) {
+            setAccountStatus("Account created! Check your email to confirm your address before signing in.", "info");
+          } else {
+            setAccountStatus("Account created and signed in.", "info");
+            await renderAccountState();
+          }
+        } catch (err) {
+          setAccountStatus(err.message || "Registration failed.", "warn");
+        }
+      });
+    }
+
+    if (resetForm) {
+      resetForm.addEventListener("submit", async (e) => {
+        e.preventDefault();
+        setAccountStatus("Sending password reset link...", "info");
+        try {
+          await identityClient.resetPasswordForEmail(document.getElementById("auth-reset-email").value);
+          setAccountStatus("Password reset email sent. Check your inbox.", "info");
+        } catch (err) {
+          setAccountStatus(err.message || "Could not send reset email.", "warn");
+        }
+      });
+    }
+
+    if (avatarInput) {
+      avatarInput.addEventListener("change", async () => {
+        const file = avatarInput.files && avatarInput.files[0];
+        if (!file) return;
+        setAccountStatus("Validating and uploading avatar...", "info");
+        try {
+          const res = await identityClient.uploadAvatar(file);
+          if (res.signedUrl && avatarImg) {
+            avatarImg.src = res.signedUrl;
+            avatarImg.classList.remove("hidden");
+            if (avatarFallback) avatarFallback.classList.add("hidden");
+          }
+          setAccountStatus("Avatar updated.", "info");
+        } catch (err) {
+          avatarInput.value = "";
+          setAccountStatus(err.message || "Avatar upload failed.", "warn");
+        }
+      });
+    }
+
+    if (profileForm) {
+      profileForm.addEventListener("submit", async (e) => {
+        e.preventDefault();
+        setAccountStatus("Saving profile...", "info");
+        try {
+          await identityClient.upsertProfile({
+            username: usernameInput ? usernameInput.value : "",
+            display_name: displayNameInput ? displayNameInput.value : "",
+            bio: bioInput ? bioInput.value : ""
+          });
+          setAccountStatus("Profile saved.", "info");
+          await renderAccountState();
+        } catch (err) {
+          setAccountStatus(err.message || "Could not save profile.", "warn");
+        }
+      });
+    }
+
+    const executeMigration = async () => {
+      if (!migrationConsent || !migrationConsent.checked) return;
+      setAccountStatus("Migrating local data to cloud...", "info");
+      if (migrationRetryBtn) migrationRetryBtn.classList.add("hidden");
+      try {
+        const res = await runConsentMigration({
+          client: identityClient,
+          consentGiven: true
+        });
+        setAccountStatus(
+          `Verified migration of ${res.migratedVersions} version(s) and ${res.migratedHistory} run(s).`,
+          "info"
+        );
+        refreshMigrationUI();
+      } catch (err) {
+        setAccountStatus(
+          `${err.message || "Migration failed."} Your localStorage data has been preserved.`,
+          "warn"
+        );
+        if (migrationRetryBtn) migrationRetryBtn.classList.remove("hidden");
+      }
+    };
+
+    if (migrationConsent && migrationRunBtn) {
+      migrationConsent.addEventListener("change", () => {
+        migrationRunBtn.disabled = !migrationConsent.checked;
+      });
+      migrationRunBtn.addEventListener("click", executeMigration);
+    }
+    if (migrationRetryBtn) {
+      migrationRetryBtn.addEventListener("click", executeMigration);
+    }
+
+    if (logoutLocalBtn) {
+      logoutLocalBtn.addEventListener("click", async () => {
+        await identityClient.signOut("local");
+        setAccountStatus("Signed out on this device.", "info");
+        await renderAccountState();
+      });
+    }
+    if (logoutGlobalBtn) {
+      logoutGlobalBtn.addEventListener("click", async () => {
+        await identityClient.signOut("global");
+        setAccountStatus("Signed out across all devices.", "info");
+        await renderAccountState();
+      });
+    }
+
+    identityClient.onAuthStateChange((event) => {
+      if (event === "SESSION_EXPIRED") {
+        setAccountStatus("Your session expired. Please sign in again.", "warn");
+      }
+      renderAccountState();
+    });
+
+    identityClient.restoreSession().then(async (session) => {
+      await renderAccountState();
+      if (session) {
+        await syncCloudDataToLocal();
+      }
+    });
+  };
+
+  initIdentityUI();
 
   syncReportExportButtons();
   updateCounts();
@@ -1150,6 +1620,10 @@ if (typeof module !== "undefined" && module.exports) {
     createVersionSnapshot,
     loadVersions,
     saveVersions,
-    restoreVersion
+    restoreVersion,
+    mapCloudVersionToLocal,
+    mapCloudRunToLocal,
+    getLocalMigrationPreview,
+    runConsentMigration
   };
 }
