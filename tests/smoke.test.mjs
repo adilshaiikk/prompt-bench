@@ -1309,3 +1309,28 @@ test("Phase 4 regression: Supabase 503 unavailable, 429 resend limit, deleteAcco
   assert.doesNotMatch(appSrc, /!\s*confirmFn\s*\(/);
   assert.match(appSrc, /confirmDestructiveAction\("Permanently delete your account/);
 });
+
+
+test("PromptBench signup and password reset normalize HTTP 429 as retryable rate limits", async () => {
+  const client = identity.createIdentityClient({
+    supabaseUrl: "https://example.supabase.co",
+    supabaseAnonKey: "anon-key",
+    sessionStorage: createMockStorage(),
+    localStorage: createMockStorage(),
+    fetch: async (url) => ({
+      ok: false,
+      status: 429,
+      text: async () => JSON.stringify({ msg: "over_email_send_rate_limit", message: "Too many emails" })
+    })
+  });
+
+  await assert.rejects(
+    () => client.signUp({ email: "test@example.com", password: "not-a-real-password" }),
+    (err) => err.status === 429 && err.retryable === true && /rate limit/i.test(err.message)
+  );
+  await assert.rejects(
+    () => client.resetPasswordForEmail("test@example.com"),
+    (err) => err.status === 429 && err.retryable === true && /rate limit/i.test(err.message)
+  );
+  client.destroy();
+});
