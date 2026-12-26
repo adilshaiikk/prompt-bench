@@ -635,17 +635,19 @@
 
     async function getProfile(uid = requireUserId()) {
       const rows = await request(`/rest/v1/profiles?id=eq.${encodeURIComponent(uid)}&select=*`);
-      return Array.isArray(rows) ? (rows[0] || null) : rows;
+      const row = Array.isArray(rows) ? (rows[0] || null) : rows;
+      return row ? { ...row, avatar_url: row.avatar_path || row.avatar_url || null } : null;
     }
 
     async function upsertProfile(profile = {}) {
       const uid = requireUserId();
+      const avatarPath = profile.avatar_path !== undefined ? profile.avatar_path : profile.avatar_url;
       const payload = {
         id: uid,
         username: profile.username !== undefined ? String(profile.username).trim() : undefined,
         display_name: profile.display_name !== undefined ? String(profile.display_name).trim() : undefined,
         bio: profile.bio !== undefined ? String(profile.bio) : undefined,
-        avatar_url: profile.avatar_url !== undefined ? profile.avatar_url : undefined,
+        avatar_path: avatarPath !== undefined ? avatarPath : undefined,
         updated_at: new Date(nowFn()).toISOString()
       };
       const rows = await request("/rest/v1/profiles", {
@@ -653,7 +655,8 @@
         headers: { Prefer: "resolution=merge-duplicates,return=representation" },
         body: payload
       });
-      return Array.isArray(rows) ? (rows[0] || payload) : rows;
+      const row = Array.isArray(rows) ? (rows[0] || payload) : rows;
+      return row ? { ...row, avatar_url: row.avatar_path || row.avatar_url || null } : row;
     }
 
     async function getPreferences(uid = requireUserId()) {
@@ -704,7 +707,7 @@
       });
 
       const signedUrl = await getAvatarSignedUrl(fullStoragePath);
-      await upsertProfile({ avatar_url: fullStoragePath });
+      await upsertProfile({ avatar_path: fullStoragePath });
       return { path: fullStoragePath, signedUrl, mime: validation.mime };
     }
 
@@ -732,16 +735,9 @@
     async function upsertSavedPrompt(version) {
       const uid = requireUserId();
       const payload = {
-        id: version.id,
         user_id: uid,
-        name: version.name,
-        system_a: version.systemA || "",
-        developer_a: version.developerA || "",
-        prompt_a: version.promptA || "",
-        system_b: version.systemB || "",
-        developer_b: version.developerB || "",
-        prompt_b: version.promptB || "",
-        vars_input: version.varsInput || "{}",
+        name: version.name || "Snapshot",
+        snapshot_json: version,
         created_at: version.timestamp || new Date(nowFn()).toISOString()
       };
       const rows = await request("/rest/v1/pb_saved_prompts", {
@@ -762,24 +758,9 @@
     async function insertHeuristicRun(run) {
       const uid = requireUserId();
       const payload = {
-        id: run.id || `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`,
         user_id: uid,
         method: run.method || "Static Structure & Readability Heuristic (Non-LLM)",
-        winner: run.winner || "Tie",
-        score_a: Number(run.scoreA || 0),
-        score_b: Number(run.scoreB || 0),
-        tokens_a: Number(run.tokensA || 0),
-        tokens_b: Number(run.tokensB || 0),
-        vars: run.vars || {},
-        system_a: run.systemA || "",
-        developer_a: run.developerA || "",
-        prompt_a: run.promptA || "",
-        system_b: run.systemB || "",
-        developer_b: run.developerB || "",
-        prompt_b: run.promptB || "",
-        rendered_a: run.renderedA || "",
-        rendered_b: run.renderedB || "",
-        warnings: Array.isArray(run.warnings) ? run.warnings : [],
+        snapshot_json: run,
         created_at: run.timestamp || new Date(nowFn()).toISOString()
       };
       const rows = await request("/rest/v1/pb_heuristic_runs", {
@@ -797,18 +778,25 @@
       return true;
     }
 
-    async function migrateLocalBatch(appName = "prompt-bench", payload = {}) {
+    async function migrateLocalBatch(appName = "prompt-bench", payload = {}, explicitFingerprint = "") {
       const uid = requireUserId();
       const versions = Array.isArray(payload.versions) ? payload.versions : [];
       const history = Array.isArray(payload.history) ? payload.history : [];
+      const fingerprint = String(
+        explicitFingerprint ||
+        payload.fingerprint ||
+        `pb-${versions.length}-${history.length}-${Date.now()}`
+      ).slice(0, 128);
 
       const rpcResult = await request("/rest/v1/rpc/migrate_local_batch", {
         method: "POST",
         body: {
-          p_app: appName,
-          p_user_id: uid,
-          p_versions: versions,
-          p_history: history
+          p_product: appName || "prompt-bench",
+          p_fingerprint: fingerprint,
+          p_payload: {
+            versions,
+            history
+          }
         }
       });
 
