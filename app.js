@@ -881,41 +881,45 @@ function toMarkdownReport(report) {
 
 function mapCloudVersionToLocal(row) {
   if (!row || typeof row !== "object") return null;
+  const snap = row.snapshot_json && typeof row.snapshot_json === "object" ? row.snapshot_json : row;
   return {
-    id: row.id,
-    name: row.name || "Untitled Version",
-    timestamp: row.created_at || row.timestamp || new Date().toISOString(),
-    systemA: row.system_a ?? row.systemA ?? "",
-    developerA: row.developer_a ?? row.developerA ?? "",
-    promptA: row.prompt_a ?? row.promptA ?? "",
-    systemB: row.system_b ?? row.systemB ?? "",
-    developerB: row.developer_b ?? row.developerB ?? "",
-    promptB: row.prompt_b ?? row.promptB ?? "",
-    varsInput: row.vars_input ?? row.varsInput ?? "{}"
+    id: row.id || snap.id,
+    name: row.name || snap.name || "Untitled Version",
+    timestamp: row.created_at || snap.timestamp || new Date().toISOString(),
+    systemA: snap.system_a ?? snap.systemA ?? "",
+    developerA: snap.developer_a ?? snap.developerA ?? "",
+    promptA: snap.prompt_a ?? snap.promptA ?? "",
+    systemB: snap.system_b ?? snap.systemB ?? "",
+    developerB: snap.developer_b ?? snap.developerB ?? "",
+    promptB: snap.prompt_b ?? snap.promptB ?? "",
+    varsInput: snap.vars_input ?? snap.varsInput ?? "{}"
   };
 }
 
 function mapCloudRunToLocal(row) {
   if (!row || typeof row !== "object") return null;
+  const snap = row.snapshot_json && typeof row.snapshot_json === "object" ? row.snapshot_json : row;
+  const scoreA = Number(snap.score_a ?? snap.scoreA ?? 0);
+  const scoreB = Number(snap.score_b ?? snap.scoreB ?? 0);
   return {
-    id: row.id,
-    method: row.method || HEURISTIC_LABEL,
-    timestamp: row.created_at || row.timestamp || new Date().toISOString(),
-    winner: row.winner || compareHeuristic(row.score_a ?? row.scoreA ?? 0, row.score_b ?? row.scoreB ?? 0),
-    scoreA: Number(row.score_a ?? row.scoreA ?? 0),
-    scoreB: Number(row.score_b ?? row.scoreB ?? 0),
-    tokensA: Number(row.tokens_a ?? row.tokensA ?? 0),
-    tokensB: Number(row.tokens_b ?? row.tokensB ?? 0),
-    vars: row.vars && typeof row.vars === "object" ? row.vars : {},
-    systemA: row.system_a ?? row.systemA ?? "",
-    developerA: row.developer_a ?? row.developerA ?? "",
-    promptA: row.prompt_a ?? row.promptA ?? "",
-    systemB: row.system_b ?? row.systemB ?? "",
-    developerB: row.developer_b ?? row.developerB ?? "",
-    promptB: row.prompt_b ?? row.promptB ?? "",
-    renderedA: row.rendered_a ?? row.renderedA ?? "",
-    renderedB: row.rendered_b ?? row.renderedB ?? "",
-    warnings: Array.isArray(row.warnings) ? row.warnings : []
+    id: row.id || snap.id,
+    method: row.method || snap.method || HEURISTIC_LABEL,
+    timestamp: row.created_at || snap.timestamp || new Date().toISOString(),
+    winner: snap.winner || compareHeuristic(scoreA, scoreB),
+    scoreA,
+    scoreB,
+    tokensA: Number(snap.tokens_a ?? snap.tokensA ?? 0),
+    tokensB: Number(snap.tokens_b ?? snap.tokensB ?? 0),
+    vars: snap.vars && typeof snap.vars === "object" ? snap.vars : {},
+    systemA: snap.system_a ?? snap.systemA ?? "",
+    developerA: snap.developer_a ?? snap.developerA ?? "",
+    promptA: snap.prompt_a ?? snap.promptA ?? "",
+    systemB: snap.system_b ?? snap.systemB ?? "",
+    developerB: snap.developer_b ?? snap.developerB ?? "",
+    promptB: snap.prompt_b ?? snap.promptB ?? "",
+    renderedA: snap.rendered_a ?? snap.renderedA ?? "",
+    renderedB: snap.rendered_b ?? snap.renderedB ?? "",
+    warnings: Array.isArray(snap.warnings) ? snap.warnings : []
   };
 }
 
@@ -1636,13 +1640,13 @@ if (typeof document !== "undefined") {
           versions: loadVersions(),
           history: loadHistory()
         };
-        downloadFile("promptbench-account-export.json", JSON.stringify(payload, null, 2), "application/json");
+        downloadFile(JSON.stringify(payload, null, 2), "promptbench-account-export.json", "application/json");
         setAccountStatus("Account data exported as JSON.", "info");
       });
     }
     if (deleteAccountBtn) {
       deleteAccountBtn.addEventListener("click", async () => {
-        if (!confirmFn("Permanently delete your account, profile, avatar, and all cloud data across all three NVM products? Local browser data is unaffected, and external backups may retain deleted records until rotated.")) {
+        if (!confirmDestructiveAction("Permanently delete your account, profile, avatar, and all cloud data across all three NVM products? Local browser data is unaffected, and external backups may retain deleted records until rotated.")) {
           return;
         }
         setAccountStatus("Deleting account...", "info");

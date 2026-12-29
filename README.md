@@ -55,6 +55,8 @@
 - [Evaluation & Heuristic Methodology](docs/evaluation.md) — Exact `scorePromptHeuristic`, `lintPrompt`, and token estimation rules
 - [PromptBench Lite Integration](docs/promptbench-lite-integration.md) — Exporting `promptbench-lite.json` and importing into PromptBench Lite
 - [Architecture](docs/architecture.md) — State management, `localStorage`, rendering, security, and deployment
+- [Unified Identity](docs/unified-identity.md) — Optional Supabase Auth & cloud sync overview
+- [Phase 4 Production Readiness](docs/phase4-production-readiness.md) — Production architecture, security, privacy, DR, SMTP, and launch runbook
 - [Troubleshooting](docs/troubleshooting.md) — Common issues with JSON, Quick-Fill, exports, clipboard, and storage
 
 ## Limitations

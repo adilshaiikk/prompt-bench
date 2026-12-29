@@ -564,16 +564,31 @@
       return normalized;
     }
 
+    function rethrowEmailRateLimit(err, message) {
+      if (err && err.status === 429) {
+        const rateErr = new Error(message);
+        rateErr.status = 429;
+        rateErr.retryable = true;
+        throw rateErr;
+      }
+      throw err;
+    }
+
     async function signUp({ email, password, metadata = {}, persist = false } = {}) {
-      const data = await request("/auth/v1/signup", {
-        method: "POST",
-        auth: false,
-        body: {
-          email: String(email || "").trim(),
-          password: String(password || ""),
-          data: metadata
-        }
-      });
+      let data;
+      try {
+        data = await request("/auth/v1/signup", {
+          method: "POST",
+          auth: false,
+          body: {
+            email: String(email || "").trim(),
+            password: String(password || ""),
+            data: metadata
+          }
+        });
+      } catch (err) {
+        rethrowEmailRateLimit(err, "Email rate limit exceeded. Please wait before trying to sign up again.");
+      }
       if (data && data.access_token) {
         const session = saveSession(data, persist);
         notify("SIGNED_IN", session);
@@ -599,11 +614,15 @@
     async function resetPasswordForEmail(email, { redirectTo = "" } = {}) {
       const body = { email: String(email || "").trim() };
       if (redirectTo) body.redirect_to = redirectTo;
-      return request("/auth/v1/recover", {
-        method: "POST",
-        auth: false,
-        body
-      });
+      try {
+        return await request("/auth/v1/recover", {
+          method: "POST",
+          auth: false,
+          body
+        });
+      } catch (err) {
+        rethrowEmailRateLimit(err, "Email rate limit exceeded. Please wait before requesting another password reset.");
+      }
     }
 
     async function resendConfirmation(email, { emailRedirectTo = "" } = {}) {
@@ -617,13 +636,7 @@
         });
         return { ok: true };
       } catch (err) {
-        if (err && err.status === 429) {
-          const rateErr = new Error("Email rate limit exceeded. Please wait before requesting another confirmation email.");
-          rateErr.status = 429;
-          rateErr.retryable = true;
-          throw rateErr;
-        }
-        throw err;
+        rethrowEmailRateLimit(err, "Email rate limit exceeded. Please wait before requesting another confirmation email.");
       }
     }
 
